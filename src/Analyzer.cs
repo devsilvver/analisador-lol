@@ -268,6 +268,10 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
         var unavailable = new HashSet<int>(bans);
         foreach (var x in view.Allies.Where(a => !a.IsMe).Concat(view.Enemies)) if (x.ChampionId > 0) unavailable.Add(x.ChampionId);
 
+        // Sinergia com os aliados já escolhidos (a dupla da rota — atirador + suporte — pesa mais)
+        var allySyn = pos != null ? await AllySynergies(pos, view, input) : [];
+        if (pos != null && allySyn.Count > 0) FillSynergy(view, pos, tier, allySyn, unavailable, input);
+
         // Counters do oponente de rota (do ponto de vista de quem o enfrenta)
         if (oppBuild != null)
             view.LaneCounters = oppBuild.Counters.Where(m => m.Play >= 80 && !unavailable.Contains(m.ChampionId))
@@ -288,7 +292,7 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
 
         if (pos != null)
         {
-            view.Suggestions = Suggest(tier, pos, view, unavailable, candBuilds, input);
+            view.Suggestions = Suggest(tier, pos, view, unavailable, candBuilds, input, allySyn);
             view.BanSuggestions = SuggestBans(tier, pos, view, myBuild, input);
         }
         else view.Notice = "Escolha sua rota para ver as sugestões.";
@@ -407,8 +411,70 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
         return view;
     }
 
+    /// <summary>Atirador e suporte dividem a rota: a sinergia entre eles pesa muito mais.</summary>
+    static bool LanePartners(string a, string b) => (a == Pos.Adc && b == Pos.Support) || (a == Pos.Support && b == Pos.Adc);
+    static string PosName(string? p) => p switch { Pos.Top => "topo", Pos.Jungle => "selva", Pos.Mid => "meio", Pos.Adc => "atirador", Pos.Support => "suporte", _ => "" };
+    static double TierWr(List<TierEntry> tier, int id, string? pos) =>
+        tier.FirstOrDefault(t => t.ChampionId == id && t.Position == pos)?.WinRate ?? tier.Where(t => t.ChampionId == id).OrderByDescending(t => t.Play).FirstOrDefault()?.WinRate ?? 0.5;
+
+    /// <summary>
+    /// Para cada aliado já escolhido (ou mostrando o campeão) com rota conhecida: os melhores parceiros dele na SUA rota.
+    /// Inclui também, se você já escolheu, os parceiros do seu campeão (para mostrar como você combina com cada aliado).
+    /// </summary>
+    async Task<List<(Slot ally, bool lane, Dictionary<int, DuoSynergy> map)>> AllySynergies(string pos, ChampSelectView view, ChampSelectInput input)
+    {
+        var s = settings();
+        var allies = view.Allies.Where(a => !a.IsMe && a.ChampionId > 0 && a.Position != null && a.Position != pos).ToList();
+        var tasks = allies.Select(async a => (a, list: await meta.GetSynergiesAsync(a.ChampionId, a.Position!, s.Region, s.Tier))).ToList();
+        var result = new List<(Slot, bool, Dictionary<int, DuoSynergy>)>();
+        foreach (var t in tasks)
+        {
+            var (a, list) = await t;
+            if (list == null) continue;
+            result.Add((a, LanePartners(pos, a.Position!), list.Where(x => x.Position == pos).GroupBy(x => x.ChampionId).ToDictionary(g => g.Key, g => g.First())));
+        }
+        // Seu campeão: os parceiros dele (o aliado pode estar na lista dele mesmo sem você estar na do aliado)
+        if (view.MyChampionId > 0 && await meta.GetSynergiesAsync(view.MyChampionId, pos, s.Region, s.Tier) is { } mine)
+            foreach (var a in allies)
+                if (mine.FirstOrDefault(x => x.ChampionId == a.ChampionId && x.Position == a.Position) is { } d)
+                {
+                    var i = result.FindIndex(r => r.Item1 == a);
+                    if (i >= 0 && !result[i].Item3.ContainsKey(view.MyChampionId)) result[i].Item3[view.MyChampionId] = d with { ChampionId = view.MyChampionId, Position = pos };
+                }
+        return result;
+    }
+
+    SynergyPick Pick(List<TierEntry> tier, string pos, int champ, Slot ally, bool lane, DuoSynergy d, ChampSelectInput input, HashSet<int> unavailable)
+    {
+        // Esperado pelos dois separados: a taxa do candidato mais o quanto o aliado ganha acima de 50%
+        var baseWr = TierWr(tier, champ, pos) + (TierWr(tier, ally.ChampionId, ally.Position) - 0.5);
+        return new SynergyPick
+        {
+            ChampionId = champ, WithChampionId = ally.ChampionId, WithPosition = ally.Position, LanePartner = lane,
+            WinRate = d.WinRate, Play = d.Play, Lift = Smooth(d.WinRate, d.Play, baseWr, 300) - baseWr,
+            Owned = input.Owned == null || input.Owned.Contains(champ), Available = !unavailable.Contains(champ),
+        };
+    }
+
+    void FillSynergy(ChampSelectView view, string pos, List<TierEntry> tier, List<(Slot ally, bool lane, Dictionary<int, DuoSynergy> map)> allySyn,
+        HashSet<int> unavailable, ChampSelectInput input)
+    {
+        var s = settings();
+        foreach (var (ally, lane, map) in allySyn.OrderByDescending(x => x.lane))
+        {
+            var picks = map.Values.Where(d => d.Play >= 50 && d.ChampionId != view.MyChampionId)
+                .Select(d => Pick(tier, pos, d.ChampionId, ally, lane, d, input, unavailable))
+                .Where(p => p.Available && (!s.OwnedOnly || p.Owned))
+                .OrderByDescending(p => p.Lift).Take(lane ? 6 : 3);
+            view.Synergy.AddRange(picks);
+            if (view.MyChampionId > 0 && map.TryGetValue(view.MyChampionId, out var mine))
+                view.MySynergy.Add(Pick(tier, pos, view.MyChampionId, ally, lane, mine, input, unavailable));
+        }
+    }
+
     List<Suggestion> Suggest(List<TierEntry> tier, string pos, ChampSelectView view, HashSet<int> unavailable,
-        List<(OpponentCandidate c, ChampionBuild b)> candBuilds, ChampSelectInput input)
+        List<(OpponentCandidate c, ChampionBuild b)> candBuilds, ChampSelectInput input,
+        List<(Slot ally, bool lane, Dictionary<int, DuoSynergy> map)> allySyn)
     {
         var s = settings();
         var oppId = view.LaneOpponent?.ChampionId ?? 0;
@@ -461,6 +527,19 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
                         sug.Reasons.Add($"Se o oponente for {Name(c.ChampionId)}: só {Pct(1 - mc2.WinRate)}");
             }
             double score = (expected - 0.5) * 100 + 0.5 * e.Tier switch { 1 => 1.5, 2 => 1, 3 => 0, 4 => -0.5, 5 => -1, _ => 0 };
+
+            // Sinergia com os aliados escolhidos: a dupla da rota (atirador + suporte) pesa ~3x mais que os outros
+            foreach (var (ally, lane, map) in allySyn)
+            {
+                if (!map.TryGetValue(e.ChampionId, out var d) || d.Play < 50) continue;
+                var pk = Pick(tier, pos, e.ChampionId, ally, lane, d, input, unavailable);
+                score += pk.Lift * 100 * (lane ? 1.0 : 0.35);
+                if (sug.Synergy == null || (pk.LanePartner && !sug.Synergy.LanePartner) || (pk.LanePartner == sug.Synergy.LanePartner && pk.Lift > sug.Synergy.Lift))
+                    sug.Synergy = pk;
+                if (lane && pk.Lift >= 0.005) sug.Reasons.Add($"Dupla forte com {Name(ally.ChampionId)}: {Pct(d.WinRate)} juntos em {Num(d.Play)} jogos");
+                else if (lane && pk.Lift <= -0.015) sug.Reasons.Add($"Dupla fraca com {Name(ally.ChampionId)}: {Pct(d.WinRate)} juntos");
+                else if (!lane && pk.Lift >= 0.01) sug.Reasons.Add($"Combina com {Name(ally.ChampionId)} ({PosName(ally.Position)}): {Pct(d.WinRate)} juntos");
+            }
 
             // Equilíbrio de dano e linha de frente
             if (allyChamps.Count >= 2)

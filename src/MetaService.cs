@@ -354,6 +354,17 @@ public sealed partial class MetaService : IDisposable
             return list;
         });
 
+    /// <summary>
+    /// Sinergia na ranqueada (op.gg): para o campeão numa rota, os ~10 melhores parceiros em cada outra rota,
+    /// com a taxa de vitória jogando juntos no mesmo time.
+    /// </summary>
+    public Task<List<DuoSynergy>?> GetSynergiesAsync(int championId, string position, string region, string tier) =>
+        Cached($"syn_{region}_{tier}_{championId}_{position}", $"{OpGg}/{region}/champions/ranked/{championId}/{Pos.Url(position)}/synergies?tier={tier}", node =>
+            (node["data"] as JsonArray ?? []).Where(x => x != null && Pos.From(x["synergy_position"]?.GetValue<string>()) != null)
+                .Select(x => new DuoSynergy(I(x!["synergy_champion_id"]), Pos.From(x["synergy_position"]!.GetValue<string>())!, I(x["play"]),
+                    x["win_rate"] != null ? D(x["win_rate"]) : Wr(x)))
+                .Where(x => x.ChampionId > 0 && x.Play > 0).ToList());
+
     /// <summary>Build de um campeão num modo sem rotas.</summary>
     public Task<ChampionBuild?> GetModeBuildAsync(int championId, string mode, string region)
     {

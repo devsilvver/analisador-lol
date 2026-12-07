@@ -518,3 +518,14 @@ h3 { margin: 10px 0 6px; font-size: 12px; }
 .opp-alt:hover { border-color: var(--line2); background: var(--panel2); color: var(--text); }
 .opp-alt.txt { padding: 4px 6px; font-size: 11px; }
 .ci.c22 { width: 22px; height: 22px; border-radius: 5px; }
+
+/* ---------- Sinergia com o time (seleção) ---------- */
+.syn-card h2 { margin-bottom: 6px; }
+.syn-card.duo { border-color: #2c5a78; }
+.syn-card .syn-ic { position: relative; }
+.syn-card .syn-ic { width: 34px; margin: 0 auto; }
+.syn-card .syn-ic .with { position: absolute; right: -6px; bottom: -4px; border-radius: 50%; box-shadow: 0 0 0 2px var(--panel); line-height: 0; display: block; }
+.ci.c16 { width: 16px; height: 16px; border-radius: 50%; }
+.syn-card .syn-sub { margin: 6px 0 4px; }
+.syn-card .syn-me { margin: -2px 0 6px; }
+.tag.syn { color: #8fd3ff; border-color: #24506b; background: #0f2230; }

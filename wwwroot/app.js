@@ -436,7 +436,7 @@ function sugRow(s, i, opts) {
   return `<div class="sug2 ${opts.preview === s.championId ? 'sel' : ''} ${s.source === 'seu' ? 'mine' : ''}" data-act="preview" data-c="${s.championId}">
     <span class="n">${i + 1}</span>${champImg(s.championId)}
     <div class="grow"><div class="l1"><b>${esc(cname(s.championId))}</b> ${tierBadge(s.tier)}
-      ${s.source === 'seu' ? '<span class="tag me">seu</span>' : s.source === 'banco' ? '<span class="tag">banco</span>' : ''}${!s.owned && !opts.random ? '<span class="tag">não tem</span>' : ''}</div>
+      ${s.source === 'seu' ? '<span class="tag me">seu</span>' : s.source === 'banco' ? '<span class="tag">banco</span>' : ''}${!s.owned && !opts.random ? '<span class="tag">não tem</span>' : ''}${s.synergy && s.synergy.lift >= 0.005 ? `<span class="tag syn" title="${esc(cname(s.championId))} + ${esc(cname(s.synergy.withChampionId))}: ${pct(s.synergy.winRate)} juntos em ${s.synergy.play.toLocaleString('pt-BR')} jogos">${s.synergy.lanePartner ? 'dupla' : 'combina'} c/ ${esc(cname(s.synergy.withChampionId))}</span>` : ''}</div>
       <div class="l2">${reasons}</div></div>
     <div class="nums">${cols}</div>
     ${s.source === 'banco' ? `<button class="btn pri sm" data-act="bench" data-c="${s.championId}">Pegar</button>` : ''}
@@ -536,6 +536,31 @@ function oppCard(cs, opp, oppName) {
   </div>`;
 }
 
+/**
+ * Sinergia com o time: campeões para a sua rota que mais ganham junto com os aliados já escolhidos.
+ * No bot (atirador/suporte) a dupla da rota vem em destaque; os outros aliados aparecem numa linha menor.
+ */
+function synergyCard(cs) {
+  const syn = cs.synergy ?? [];
+  const mine = cs.mySynergy ?? [];
+  if (!syn.length && !mine.length) return '';
+  const lane = syn.filter((x) => x.lanePartner && x.lift >= 0);
+  const partner = lane[0]?.withChampionId ?? mine.find((x) => x.lanePartner)?.withChampionId;
+  const lift = (x) => `${x.lift >= 0 ? '+' : '−'}${(Math.abs(x.lift) * 100).toFixed(1).replace('.', ',')}`;
+  const tip = (x) => `${cname(x.championId)} + ${cname(x.withChampionId)}: ${pct(x.winRate)} de vitórias juntos em ${x.play.toLocaleString('pt-BR')} jogos (${lift(x)} pontos acima do esperado pelos dois separados)`;
+  const cell = (x, withIcon) => `<div class="counter click" data-act="preview" data-c="${x.championId}" title="${esc(tip(x))}">
+      <div class="syn-ic">${champImg(x.championId, 'c34')}${withIcon ? `<i class="with">${champImg(x.withChampionId, 'c16')}</i>` : ''}</div>
+      <span>${esc(cname(x.championId))}</span><span class="small ${x.lift >= 0.005 ? 'good' : ''}">${pct(x.winRate, 0)}</span></div>`;
+  const others = syn.filter((x) => !x.lanePartner && x.lift >= 0.003 && !lane.some((y) => y.championId === x.championId)).sort((a, b) => b.lift - a.lift).filter((x, i, a) => a.findIndex((y) => y.championId === x.championId) === i).slice(0, 7);
+  const me = mine.length ? `<div class="syn-me small">Seu ${esc(cname(cs.myChampionId))}: ${mine.map((x) => `com <b>${esc(cname(x.withChampionId))}</b> <span class="${x.lift >= 0 ? 'good' : 'bad'}">${pct(x.winRate)}</span>`).join(' · ')}</div>` : '';
+  if (!lane.length && !others.length && !me) return '';
+  return `<div class="card syn-card ${lane.length ? 'duo' : ''}"><h2>${lane.length ? `Dupla com ${esc(cname(partner))} <span class="nocaps muted small">· sua rota</span>` : 'Sinergia com seu time'}<span class="nocaps muted small" style="margin-left:auto" title="Taxa de vitória dos dois juntos no mesmo time. Verde: ganham mais juntos do que o esperado pelos dois separados.">% de vitórias juntos</span></h2>
+    ${me}
+    ${lane.length ? `<div class="counters wide">${lane.map((x) => cell(x, false)).join('')}</div>` : ''}
+    ${others.length ? `${lane.length ? '<div class="small muted syn-sub">Também combinam com o time</div>' : ''}<div class="counters wide">${others.map((x) => cell(x, true)).join('')}</div>` : ''}
+  </div>`;
+}
+
 function renderChampSelect(cs) {
   if (cs.mode && cs.mode !== 'classic') return renderModeSelect(cs);
   const opp = cs.laneOpponent;
@@ -564,6 +589,7 @@ function renderChampSelect(cs) {
     </div>
     <div class="col">
       ${cs.myTurnToBan ? bansCard(cs, myPos) : ''}
+      ${synergyCard(cs)}
       <div class="card grow-card ${cs.myTurnToPick ? 'hl' : ''}"><h2>Melhores ${opp ? 'contra ' + esc(oppName) : 'para ' + esc(POS_NAME[cs.myPosition] ?? 'sua rota')}<span class="nocaps muted small" style="margin-left:auto">clique para ver a build</span></h2>
         <div class="sug-list">${sugs || '<div class="muted">Sem sugestões ainda.</div>'}</div></div>
     </div>

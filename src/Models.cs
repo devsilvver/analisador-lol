@@ -46,6 +46,25 @@ public record RunePage(int PrimaryStyle, int SubStyle, int[] Primary, int[] Seco
 public record SkillOrder(string[] Order, string[] Priority, double WinRate, double PickRate, int Play);
 /// <summary>Confronto do ponto de vista do campeão dono da build.</summary>
 public record Matchup(int ChampionId, int Play, double WinRate);
+/// <summary>Dupla na ranqueada: parceiro (campeão e rota) e a taxa de vitória jogando juntos.</summary>
+public record DuoSynergy(int ChampionId, string Position, int Play, double WinRate);
+
+/// <summary>Campeão que combina com um aliado já escolhido (para a sua rota).</summary>
+public class SynergyPick
+{
+    public int ChampionId { get; set; }
+    /// <summary>Aliado com quem combina.</summary>
+    public int WithChampionId { get; set; }
+    public string? WithPosition { get; set; }
+    /// <summary>Aliado é a sua dupla de rota (atirador + suporte).</summary>
+    public bool LanePartner { get; set; }
+    public double WinRate { get; set; }
+    /// <summary>Quanto a dupla ganha a mais do que o esperado pelos dois separados.</summary>
+    public double Lift { get; set; }
+    public int Play { get; set; }
+    public bool Owned { get; set; } = true;
+    public bool Available { get; set; } = true;
+}
 
 public record ChampionBuild(int ChampionId, string Position, string Patch, double WinRate, double PickRate, double BanRate,
     int Tier, int Rank, int Play, ItemSet[] Starters, ItemSet[] Core, ItemSet[] Boots, ItemSet[] Late,
@@ -141,6 +160,8 @@ public class Suggestion
     public int Tier { get; set; }
     public double? MatchupWinRate { get; set; }
     public int? MatchupGames { get; set; }
+    /// <summary>Sinergia mais forte com um aliado já escolhido (dupla de rota tem prioridade).</summary>
+    public SynergyPick? Synergy { get; set; }
     public bool Owned { get; set; } = true;
     /// <summary>ARAM: onde o campeão está ("seu", "banco", "aliado").</summary>
     public string? Source { get; set; }
@@ -174,6 +195,10 @@ public class ChampSelectView
     public List<Suggestion> Suggestions { get; set; } = [];
     public List<Suggestion> BanSuggestions { get; set; } = [];
     public List<Matchup> LaneCounters { get; set; } = [];
+    /// <summary>Campeões para a sua rota que combinam com os aliados já escolhidos (dupla de rota primeiro).</summary>
+    public List<SynergyPick> Synergy { get; set; } = [];
+    /// <summary>Sua escolha com cada aliado (quando já escolheu): taxa de vitória jogando juntos.</summary>
+    public List<SynergyPick> MySynergy { get; set; } = [];
     public Matchup? MyMatchup { get; set; }
     public ChampionBuild? MyBuild { get; set; }
     public DamageSplit? AllyDamage { get; set; }
