@@ -146,4 +146,58 @@ public static class Demo
         }
         """)!;
     }
+    /// <summary>
+    /// Detalhe fictício de uma partida do histórico (perfil). "demo" traz a partida como está na lista (campeão, vitória,
+    /// abates, itens...) para o jogador em destaque bater com a linha clicada; o resto é sorteado pelo gameId (sempre igual).
+    /// </summary>
+    public static MatchDetail MatchDetail(long gameId, JsonNode? demo)
+    {
+        int D(string k) => demo?[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : 0;
+        int[] Arr(string k) => (demo?[k] as JsonArray)?.Select(n => n?.GetValue<int>() ?? 0).ToArray() ?? [];
+        var rnd = new Random((int)(gameId % int.MaxValue));
+        var myChamp = D("championId") is > 0 and var mc ? mc : 86;
+        var arena = demo?["gameMode"]?.GetValue<string>() == "CHERRY";
+        int[] pool = [86, 254, 61, 145, 111, 266, 64, 103, 222, 16, 157, 54, 122, 516, 35, 8, 245, 875, 11, 59];
+        var others = pool.Where(c => c != myChamp).OrderBy(_ => rnd.Next()).ToList();
+        int[] items = [6699, 6698, 3111, 6333, 3067, 3124, 3006, 3153, 6672, 6676, 3302, 3041, 3089, 4646, 3175, 4633, 4645, 6655, 3020, 3031, 3036, 3046, 3072, 3157, 3065, 3075, 3068, 3190, 3107, 3047];
+        int[] keys = [8005, 8010, 8112, 8214, 8229, 8437, 8021, 8128, 8351];
+        int[] subs = [8000, 8100, 8200, 8300, 8400];
+        string[] tiers = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "SEM ELO"];
+        string[] divs = ["I", "II", "III", "IV"];
+        var dur = D("duration") is > 0 and var dd ? dd : 1800;
+        MatchPlayer Make(int i, int champ, bool me)
+        {
+            var k = rnd.Next(0, 14); var d = rnd.Next(1, 11); var a = rnd.Next(0, 18);
+            var it = Enumerable.Range(0, 6).Select(_ => rnd.Next(10) < 8 ? items[rnd.Next(items.Length)] : 0).Append(rnd.Next(3) switch { 0 => 3340, 1 => 3364, _ => 3363 }).ToArray();
+            var tier = tiers[rnd.Next(tiers.Length)];
+            var rank = new RankInfo(tier, tier == "SEM ELO" ? "" : divs[rnd.Next(4)], rnd.Next(100), 0, 0);
+            var p = new MatchPlayer(me ? "Você" : $"Jogador{i + 1}", "BR1", champ, rnd.Next(11, 19), 4, i % 5 == 1 ? 11 : rnd.Next(2) == 0 ? 14 : 12,
+                arena ? 0 : keys[rnd.Next(keys.Length)], arena ? 0 : subs[rnd.Next(subs.Length)], k, d, a,
+                rnd.Next(6000, 42000), rnd.Next(7000, 17000), i % 5 == 4 ? rnd.Next(15, 60) : rnd.Next(120, 300), arena ? 0 : rnd.Next(8, 70),
+                arena ? 0 : rnd.Next(0, 6), it, [], me, rank);
+            if (me && demo != null)
+                p = p with { Kills = D("kills"), Deaths = D("deaths"), Assists = D("assists"), Cs = D("cs"), Gold = D("gold"), Items = Arr("items"), Augments = Arr("augments") };
+            return p;
+        }
+        var teams = new List<MatchTeam>();
+        if (arena)
+        {
+            var myPlace = Math.Clamp(D("placement") is > 0 and var pl ? pl : 3, 1, 6);
+            for (int t = 0; t < 6; t++)
+            {
+                var place = t + 1;
+                var ps = Enumerable.Range(0, 3).Select(j => Make(t * 3 + j, place == myPlace && j == 0 ? myChamp : others[(t * 3 + j) % others.Count], place == myPlace && j == 0)).ToList();
+                teams.Add(new MatchTeam(t + 1, place == 1, place, 0, 0, 0, ps));
+            }
+        }
+        else
+        {
+            var win = demo?["win"]?.GetValue<bool>() ?? true;
+            var blue = Enumerable.Range(0, 5).Select(j => Make(j, j == 0 ? myChamp : others[j], j == 0)).ToList();
+            var red = Enumerable.Range(5, 5).Select(j => Make(j, others[j], false)).ToList();
+            teams.Add(new MatchTeam(100, win, 0, win ? 9 : 3, win ? 3 : 1, win ? 1 : 0, blue));
+            teams.Add(new MatchTeam(200, !win, 0, win ? 3 : 9, win ? 1 : 3, win ? 0 : 1, red));
+        }
+        return new MatchDetail(gameId, D("queueId"), demo?["gameMode"]?.GetValue<string>() ?? "CLASSIC", dur, teams);
+    }
 }

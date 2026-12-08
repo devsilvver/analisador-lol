@@ -224,6 +224,7 @@ public sealed class MainForm : Form
             case "importItemSet": return await engine.ImportItemSet(Int("championId"), Engine.NormalizePos(Str("position")));
             case "applySpells": return await engine.ApplySpells(Int("championId"), Engine.NormalizePos(Str("position")), Int("index"));
             case "benchSwap": return await engine.SwapBench(Int("championId"));
+            case "matchDetail": return await engine.MatchDetailAsync(p?["gameId"]?.GetValue<long>() ?? 0, p?["demo"]);
             case "modeList": return await meta.GetModeListAsync(Str("mode") ?? Mode.Aram, s.Region);
             case "setPosition": engine.SetManualPosition(Str("position")); return true;
             case "setOpponent": { var cell = Int("cellId"); engine.SetManualOpponent(cell >= 0 ? cell : null); return true; }

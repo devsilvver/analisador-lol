@@ -10,6 +10,7 @@ const S = {
   query: '', champSel: null, champPos: null, champMode: 'classic',
   tierMode: 'classic', modeTier: {}, augments: {},
   modal: null, runeIdx: 0,
+  openMatch: null, md: {}, // partida aberta no perfil e detalhes já lidos (por gameId)
   builds: {}, loading: {},
 };
 
@@ -377,17 +378,28 @@ function renderProfile(p, c) {
   const top = Object.values(byChamp).sort((x, y) => y.n - x.n || y.w - x.w).slice(0, 4);
   const avg = (v) => (n ? dec(v / n) : '0');
 
-  const rows = p.matches.slice(0, fitRows(80, 44, 5, 20)).map((m) => {
+  // Lista sem rolagem: mostra as partidas que cabem. Com uma partida aberta, o detalhe ocupa o lugar de algumas linhas
+  // (a partida aberta continua visível) e só ele rola, se faltar espaço.
+  S.profMatches = p.matches;
+  const fit = fitRows(80, 44, 5, 20);
+  const oi = S.openMatch ? p.matches.findIndex((m) => m.gameId === S.openMatch) : -1;
+  let start = 0, count = fit;
+  if (oi >= 0) {
+    count = Math.max(1, fit - Math.min(fit - 1, Math.ceil(mdHeight(S.md[S.openMatch]) / 44)));
+    start = Math.max(0, oi - count + 1);
+  }
+  const rows = p.matches.slice(start, start + count).map((m) => {
     const arena = m.placement > 0;
     const res = m.remake ? ['Refeita', 'remake'] : arena ? [`${m.placement}º lugar`, m.placement <= 4 ? 'win' : 'loss'] : m.win ? ['Vitória', 'win'] : ['Derrota', 'loss'];
     const extra = m.augments.map((id) => S.augments[id]?.icon ? `<img src="${S.augments[id].icon}" alt="" data-tt="a:${id}">` : '').join('');
-    return `<div class="mrow ${res[1]}"><span class="rb"></span>
+    const open = m.gameId === S.openMatch;
+    return `<div class="mrow ${res[1]}${open ? ' open' : ''}" data-act="match" data-g="${m.gameId}" title="${open ? 'Fechar (Esc)' : 'Ver a partida'}"><span class="rb"></span>
       <div class="click" data-act="champ" data-c="${m.championId}">${champImg(m.championId, 'c32')}</div>
       <div style="min-width:0"><div class="res ${res[1] === 'win' ? 'good' : res[1] === 'loss' ? 'bad' : 'muted'}">${res[0]}</div><div class="q one">${esc(queueName(m))}</div></div>
       <div class="kd tnum"><b>${m.kills}/${m.deaths}/${m.assists}</b><div class="small muted">${kdaRatio(m.kills, m.deaths, m.assists)} KDA</div></div>
       <div class="items">${m.items.map((id) => itemImg(id, 'i24')).join('')}${extra ? `<div class="maug" style="margin-left:6px">${extra}</div>` : ''}</div>
       <div class="when tnum">${mmss(m.duration)}<br>${ago(m.created)}</div>
-    </div>`;
+    </div>${open ? matchDetailHtml(m) : ''}`;
   }).join('');
 
   const updated = new Date(p.updatedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -408,8 +420,71 @@ function renderProfile(p, c) {
       </div>
       ${p.mastery.length ? `<div class="card">${sec('Maiores maestrias')}<div class="masts">${p.mastery.slice(0, 4).map((m) => `<div class="mast click" data-act="champ" data-c="${m.championId}">${champImg(m.championId, 'c32')}<b class="one" style="max-width:100%">${esc(cname(m.championId))}</b><span class="muted">${num(Math.round(m.points / 1000))} mil</span></div>`).join('')}</div></div>` : ''}
     </div>
-    <div class="col"><div class="card fill">${sec('Partidas recentes', `${p.matches.length > 0 ? 'clique no campeão para ver a build' : ''}`)}${rows || '<div class="muted">Sem partidas recentes.</div>'}</div></div>
+    <div class="col"><div class="card fill">${sec('Partidas recentes', `${p.matches.length > 0 ? 'clique numa partida para ver os detalhes' : ''}`)}<div class="mlist">${rows || '<div class="muted">Sem partidas recentes.</div>'}</div></div></div>
   </div></div>`;
+}
+
+// ---------- detalhe de uma partida (abre ao clicar na linha; lido do cliente só nessa hora)
+const MD_HEAD = 24, MD_ROW = 32, MD_GAP = 6, MD_PAD = 12; // mesmas medidas do CSS (.mt-h, .mp, .mdet)
+/** Altura que o detalhe ocupa (para a lista abrir espaço para ele). Carregando: a de uma partida 5x5. */
+function mdHeight(d) {
+  const teams = d?.teams?.map((t) => t.players.length) ?? [5, 5];
+  return teams.reduce((s, n) => s + MD_HEAD + n * MD_ROW, 0) + (teams.length - 1) * MD_GAP + MD_PAD;
+}
+const kilo = (v) => (v >= 1000 ? dec(v / 1000, 1) + 'k' : String(v));
+function matchDetailHtml(m) {
+  const d = S.md[m.gameId];
+  if (!d || d.loading) return `<div class="mdet msg" style="height:${mdHeight(null)}px"><span class="muted">Carregando a partida…</span></div>`;
+  if (d.error) return `<div class="mdet msg"><span class="muted">${esc(d.error)}</span></div>`;
+  const all = d.teams.flatMap((t) => t.players);
+  const maxDmg = Math.max(1, ...all.map((x) => x.damage));
+  const mins = Math.max(1, d.duration / 60);
+  const arena = d.teams.some((t) => t.placement > 0);
+  const team = (t) => {
+    const k = t.players.reduce((s, x) => s + x.kills, 0), de = t.players.reduce((s, x) => s + x.deaths, 0), a = t.players.reduce((s, x) => s + x.assists, 0);
+    const gold = t.players.reduce((s, x) => s + x.gold, 0);
+    const [label, cls] = m.remake ? ['Refeita', 'muted'] : arena ? [`${t.placement}º lugar`, t.win ? 'good' : 'muted'] : t.win ? ['Vitória', 'good'] : ['Derrota', 'bad'];
+    const side = arena ? '' : `<span class="muted">${t.teamId === 200 ? 'Time vermelho' : 'Time azul'}</span>`;
+    const obj = arena ? '' : [[ICON.tower, t.towers, 'Torres'], [ICON.drake, t.dragons, 'Dragões'], [ICON.baron, t.barons, 'Barões']]
+      .filter((o) => o[1]).map((o) => `<span class="ob" title="${o[2]}">${o[0]}${o[1]}</span>`).join('');
+    return `<div class="mteam ${m.remake ? '' : t.win ? 'win' : 'loss'}">
+      <div class="mt-h"><div class="mt-r"><b class="${cls}">${label}</b>${side}<span class="tnum">${k}/${de}/${a}</span><span class="tnum tg">${kilo(gold)} de ouro</span></div>
+        <span>KDA</span><span>Dano</span><span>Ouro</span><span>CS</span><span>${arena ? '' : 'Visão'}</span><span class="mt-o">${obj || 'Itens'}</span></div>
+      ${t.players.map((x) => playerRow(x, maxDmg, mins, arena)).join('')}</div>`;
+  };
+  return `<div class="mdet">${d.teams.map(team).join('')}</div>`;
+}
+function playerRow(x, maxDmg, mins, arena) {
+  const tree = S.trees[x.subStyle];
+  const runes = x.keystone ? `${runeImg(x.keystone, 'r14')}${tree ? `<img class="ri r14" src="${tree.icon}" alt="" data-tt="t:${x.subStyle}">` : ''}` : '';
+  const augs = x.augments.map((id) => S.augments[id]?.icon ? `<img src="${S.augments[id].icon}" alt="" data-tt="a:${id}">` : '').join('');
+  const rank = x.rank?.tier ? (x.rank.tier === 'SEM ELO' ? '<span class="faint">Sem elo</span>'
+    : `<span style="color:${RANK_COLOR[x.rank.tier] ?? 'var(--muted)'}">${RANK_PT[x.rank.tier] ?? x.rank.tier}${hasDivision(x.rank.tier) ? ' ' + esc(x.rank.division) : ''}</span>`) : '';
+  const name = x.name ? `${esc(x.name)}${x.tag ? ` <span class="faint">#${esc(x.tag)}</span>` : ''}` : '<span class="faint">Oculto</span>';
+  return `<div class="mp${x.isMe ? ' me' : ''}">
+    <div class="mp-c click" data-act="champ" data-c="${x.championId}">${champImg(x.championId, 'c28')}<span class="lv">${x.level}</span></div>
+    <div class="mp-s">${spellImg(x.spell1, 'i14')}${spellImg(x.spell2, 'i14')}</div>
+    <div class="mp-s">${runes}</div>
+    <div class="mp-n"><div class="one">${name}</div><div class="sub one">${arena && augs ? `<span class="maug">${augs}</span>` : rank}</div></div>
+    <div class="tnum"><b>${x.kills}/${x.deaths}/${x.assists}</b><div class="sub">${kdaRatio(x.kills, x.deaths, x.assists)}</div></div>
+    <div class="tnum" title="Dano causado a campeões">${num(x.damage)}<div class="bar"><i style="width:${Math.round((x.damage / maxDmg) * 100)}%"></i></div></div>
+    <div class="tnum">${kilo(x.gold)}</div>
+    <div class="tnum">${x.cs}<div class="sub">${dec(x.cs / mins)}/min</div></div>
+    ${arena ? '<div></div>' : `<div class="tnum" title="Placar de visão${x.controlWards ? ` · ${x.controlWards} sentinela${x.controlWards > 1 ? 's' : ''} de controle` : ''}">${x.vision}${x.controlWards ? `<div class="sub">${x.controlWards} ctrl</div>` : ''}</div>`}
+    <div class="mp-i">${x.items.slice(0, 6).map((id) => itemImg(id, 'i18')).join('')}${itemImg(x.items[6] ?? 0, 'i18 ward')}</div>
+  </div>`;
+}
+async function toggleMatch(g) {
+  if (S.openMatch === g) { S.openMatch = null; renderPage(); return; }
+  S.openMatch = g;
+  if (!S.md[g] || S.md[g].error) {
+    S.md[g] = { loading: true };
+    renderPage();
+    const m = S.profMatches?.find((x) => x.gameId === g);
+    try { S.md[g] = (await call('matchDetail', { gameId: g, demo: m })) ?? { error: 'Sem dados desta partida.' }; }
+    catch (e) { S.md[g] = { error: 'Não foi possível ler a partida: ' + e.message }; }
+  }
+  if (S.page === 'profile') renderPage();
 }
 
 // ------------------------------------------------------------------ SELEÇÃO DE CAMPEÕES
@@ -962,7 +1037,11 @@ function renderModal() {
   el.hidden = false;
   el.querySelector('.modal').scrollTop = keepScroll;
 }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.modal) closeModal(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (S.modal) closeModal();
+  else if (S.openMatch && S.page === 'profile') { S.openMatch = null; renderPage(); }
+});
 document.getElementById('modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
 
 // ------------------------------------------------------------------ CAMPEÕES
@@ -1053,6 +1132,7 @@ document.addEventListener('click', async (e) => {
     case 'pos': await call('setPosition', { position: v }); break;
     case 'opp': await call('setOpponent', { cellId: Number(v) }); break;
     case 'champ': openChamp(c, p, el.dataset.m); break;
+    case 'match': toggleMatch(Number(el.dataset.g)); break;
     case 'preview': S.csPrev = c ? { c, mine: S.state?.champSelect?.myChampionId ?? 0 } : null; renderPage(); break;
     case 'bench': e.stopPropagation(); toast(await call('benchSwap', { championId: c })); break;
     case 'mmode': S.modal.mode = v; S.runeIdx = 0; renderModal(); break;

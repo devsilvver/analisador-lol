@@ -95,6 +95,7 @@ public sealed class Engine : IDisposable
     DateTime playerDataAt = DateTime.MinValue;
     string? summonerName;
     long summonerId;
+    string summonerPuuid = "";
     readonly ConcurrentDictionary<string, RankInfo?> ranks = new();       // puuid → elo (null = buscando)
     readonly ConcurrentDictionary<string, string?> riotIdToPuuid = new();
 
@@ -207,12 +208,13 @@ public sealed class Engine : IDisposable
             connected = ph != null;
             phase = ph?.GetValue<string>() ?? "Desconectado";
         }
-        if (!connected) { summonerName = null; summonerId = 0; }
+        if (!connected) { summonerName = null; summonerId = 0; summonerPuuid = ""; }
         else if (summonerName == null)
         {
             var me = await lcu.GetAsync("/lol-summoner/v1/current-summoner");
             summonerName = me?["gameName"]?.GetValue<string>();
             summonerId = me?["summonerId"]?.GetValue<long>() ?? 0;
+            summonerPuuid = me?["puuid"]?.GetValue<string>() ?? "";
         }
         state.Client = new ClientInfo { Connected = connected, Phase = phase, Summoner = summonerName };
         state.Mode = currentMode;
@@ -389,6 +391,71 @@ public sealed class Engine : IDisposable
         profile = p;
         try { Directory.CreateDirectory(Paths.Local); File.WriteAllText(ProfileFile, JsonSerializer.Serialize(p, Json.Opts)); } catch { }
         return p;
+    }
+
+    /// <summary>
+    /// Detalhe de uma partida do histórico (os 10 jogadores, ou os grupos da Arena), lido do cliente só quando o usuário
+    /// abre a partida no perfil. O elo de cada jogador é o atual (o cliente não guarda o elo da época da partida).
+    /// </summary>
+    public async Task<object> MatchDetailAsync(long gameId, JsonNode? demoMatch)
+    {
+        if (DemoActive) return Demo.MatchDetail(gameId, demoMatch);
+        if (!lcu.EnsureCredentials()) return new { error = "Abra o cliente do LoL para ver os detalhes da partida." };
+        var g = await lcu.GetAsync($"/lol-match-history/v1/games/{gameId}");
+        if (g?["participants"] is not JsonArray parts || parts.Count == 0) return new { error = "O cliente do LoL não devolveu os dados desta partida." };
+
+        static int I(JsonNode? n) => n is JsonValue v ? (v.TryGetValue<int>(out var x) ? x : v.TryGetValue<long>(out var y) ? (int)y : 0) : 0;
+        var who = new Dictionary<int, JsonNode?>();
+        foreach (var id in g["participantIdentities"] as JsonArray ?? []) who[I(id?["participantId"])] = id?["player"];
+
+        var players = new List<(int Team, int Sub, int Place, bool Win, string Puuid, MatchPlayer P)>();
+        foreach (var pa in parts)
+        {
+            var st = pa?["stats"];
+            if (pa == null || st == null) continue;
+            var pl = who.GetValueOrDefault(I(pa["participantId"]));
+            var puuid = pl?["puuid"]?.GetValue<string>() ?? "";
+            var name = pl?["gameName"]?.GetValue<string>() is { Length: > 0 } gn ? gn : pl?["summonerName"]?.GetValue<string>() ?? "";
+            var me = (summonerPuuid != "" && puuid == summonerPuuid)
+                || (summonerId != 0 && pl?["summonerId"] is JsonValue sv && sv.TryGetValue<long>(out var sid) && sid == summonerId);
+            players.Add((I(pa["teamId"]), I(st["playerSubteamId"]), I(st["subteamPlacement"]), st["win"]?.GetValue<bool>() == true, puuid,
+                new MatchPlayer(name, pl?["tagLine"]?.GetValue<string>() ?? "", I(pa["championId"]), I(st["champLevel"]),
+                    I(pa["spell1Id"]), I(pa["spell2Id"]), I(st["perk0"]), I(st["perkSubStyle"]),
+                    I(st["kills"]), I(st["deaths"]), I(st["assists"]), I(st["totalDamageDealtToChampions"]), I(st["goldEarned"]),
+                    I(st["totalMinionsKilled"]) + I(st["neutralMinionsKilled"]), I(st["visionScore"]), I(st["visionWardsBoughtInGame"]),
+                    Enumerable.Range(0, 7).Select(i => I(st[$"item{i}"])).ToArray(),
+                    Enumerable.Range(1, 6).Select(i => I(st[$"playerAugment{i}"])).Where(a => a > 0).ToArray(), me, null)));
+        }
+
+        // Elo atual de cada jogador (cache por puuid; no máximo 3 s de espera para não segurar a tela)
+        var need = players.Select(p => p.Puuid).Where(p => p.Length > 0).Distinct().ToList();
+        var fetch = Task.WhenAll(need.Select(GetRankAsync));
+        await Task.WhenAny(fetch, Task.Delay(3000));
+        players = players.Select(p => p with { P = p.P with { Rank = ranks.GetValueOrDefault(p.Puuid) } }).ToList();
+
+        var arena = players.Any(p => p.Sub > 0);
+        var teamInfo = (g["teams"] as JsonArray ?? []).Where(t => t != null).ToDictionary(t => I(t!["teamId"]), t => t!);
+        var teams = arena
+            ? players.GroupBy(p => p.Sub).Select(gr => new MatchTeam(gr.Key, gr.First().Place == 1, gr.First().Place, 0, 0, 0, gr.Select(p => p.P).ToList()))
+                .OrderBy(t => t.Placement <= 0 ? 99 : t.Placement).ToList()
+            : players.GroupBy(p => p.Team).OrderBy(gr => gr.Key).Select(gr =>
+            {
+                var t = teamInfo.GetValueOrDefault(gr.Key);
+                return new MatchTeam(gr.Key, t?["win"]?.GetValue<string>() == "Win" || (t == null && gr.First().Win), 0,
+                    I(t?["towerKills"]), I(t?["dragonKills"]), I(t?["baronKills"]), gr.Select(p => p.P).ToList());
+            }).ToList();
+        return new MatchDetail(gameId, I(g["queueId"]), g["gameMode"]?.GetValue<string>() ?? "", I(g["gameDuration"]), teams);
+    }
+
+    async Task GetRankAsync(string puuid)
+    {
+        if (ranks.TryGetValue(puuid, out var known) && known != null) return;
+        var r = await lcu.GetAsync($"/lol-ranked/v1/ranked-stats/{puuid}");
+        if (r == null) return;
+        var solo = r["queueMap"]?["RANKED_SOLO_5x5"];
+        var tier = solo?["tier"]?.GetValue<string>() ?? "";
+        ranks[puuid] = new RankInfo(tier is "" or "NONE" ? "SEM ELO" : tier, solo?["division"]?.GetValue<string>() is "NA" or null ? "" : solo["division"]!.GetValue<string>(),
+            solo?["leaguePoints"]?.GetValue<int>() ?? 0, solo?["wins"]?.GetValue<int>() ?? 0, solo?["losses"]?.GetValue<int>() ?? 0);
     }
 
     /// <summary>Lê a fila atual (ranqueada, ARAM, Arena...) na sessão do cliente.</summary>

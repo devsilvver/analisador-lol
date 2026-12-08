@@ -93,6 +93,14 @@ public record MasteryEntry(int ChampionId, int Level, int Points);
 public record MatchEntry(long GameId, int QueueId, string GameMode, int ChampionId, bool Win, int Kills, int Deaths, int Assists,
     int Cs, int Gold, int Duration, long Created, int[] Items, int Placement, int[] Augments, bool Remake);
 
+/// <summary>Detalhe de uma partida do histórico (lido do cliente só quando o usuário abre a partida).</summary>
+public record MatchDetail(long GameId, int QueueId, string GameMode, int Duration, List<MatchTeam> Teams);
+/// <summary>Um time (no Summoner's Rift) ou um grupo da Arena (Placement = colocação).</summary>
+public record MatchTeam(int TeamId, bool Win, int Placement, int Towers, int Dragons, int Barons, List<MatchPlayer> Players);
+public record MatchPlayer(string Name, string Tag, int ChampionId, int Level, int Spell1, int Spell2, int Keystone, int SubStyle,
+    int Kills, int Deaths, int Assists, int Damage, int Gold, int Cs, int Vision, int ControlWards, int[] Items, int[] Augments,
+    bool IsMe, RankInfo? Rank);
+
 /// <summary>Perfil do jogador para a tela inicial (lido do cliente).</summary>
 public class ProfileView
 {
