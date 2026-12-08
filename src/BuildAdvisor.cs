@@ -1,0 +1,194 @@
+namespace AnalisadorLoL;
+
+/// <summary>
+/// Escolhe runas e itens com duas prioridades (pedido do usuário, 08/12/2026):
+/// 1º o confronto direto com o oponente de rota (build do op.gg só das partidas contra ele, com peso 75%);
+/// 2º o time inimigo inteiro (dano físico/mágico, cura, tanques, controle), que só desempata opções próximas.
+/// A amostra contra um campeão é pequena: cada taxa é suavizada em direção à da build geral, e a popularidade
+/// conta um pouco para não escolher uma opção rara que deu sorte.
+/// </summary>
+public sealed class BuildAdvisor(MetaService meta)
+{
+    const double VsWeight = 0.75;   // peso do confronto direto (o resto vai para a build geral)
+    const int KVs = 250, KGen = 300; // jogos "imaginários" da suavização (contra o oponente / geral)
+    const double Pop = 0.05;        // bônus de popularidade (raiz da parcela de escolha)
+    const double MinVsShare = 0.04, MinGenShare = 0.03; // opções mais raras que isto ficam no fim (taxa alta por acaso)
+    const int MinVsGames = 40;      // menos jogos que isto contra o oponente: usa só a build geral
+
+    static readonly HashSet<int> AntiHeal = [3165, 3916, 3033, 3123, 6609, 3075, 3076, 3011];
+    static readonly HashSet<int> VsTankItems = [3036, 3071, 3153, 3135, 6653, 3302, 6694, 3035, 4010];
+    const int Steelcaps = 3047, Mercurys = 3111, Tenacity = 5013;
+
+    /// <summary>Build geral ajustada ao oponente de rota (se a chance de ser ele for de pelo menos 50%) e ao time inimigo.</summary>
+    public async Task<ChampionBuild?> GetAsync(int championId, string position, string region, string tier,
+        int opponentId, double opponentChance, IReadOnlyList<PlayerView> enemies)
+    {
+        var general = await meta.GetBuildAsync(championId, position, region, tier);
+        if (general == null) return null;
+        var useOpp = opponentId > 0 && opponentId != championId && opponentChance >= 0.5;
+        var vs = useOpp ? await meta.GetMatchupBuildAsync(championId, position, opponentId, region, tier) : null;
+        return Combine(general, vs, useOpp ? opponentId : 0, opponentChance, enemies);
+    }
+
+    /// <summary>Oponente de rota da seleção e a chance de ser ele (1 = certo ou escolhido por você).</summary>
+    public static (int Id, double Chance) Opponent(ChampSelectView v) =>
+        v.LaneOpponent is not { ChampionId: > 0 } o ? (0, 0) : (o.ChampionId, v.OpponentManual ? 1 : o.PositionConfidence ?? 1);
+
+    public static List<PlayerView> Enemies(IEnumerable<Slot> slots) =>
+        slots.Where(x => x.ChampionId > 0).Select(x => new PlayerView { ChampionId = x.ChampionId, Position = x.Position }).ToList();
+
+    /// <summary>Chave do que muda a build ajustada na seleção (oponente usado + campeões inimigos).</summary>
+    public static string Ctx(ChampSelectView v)
+    {
+        var (id, chance) = Opponent(v);
+        return $"{(chance >= 0.5 ? id : 0)}|{string.Join(",", v.Enemies.Where(e => e.ChampionId > 0).Select(e => e.ChampionId).Order())}";
+    }
+
+    sealed record Need(bool Phys, bool Magic, bool Heal, bool Tanks, bool Cc, ThreatInfo T, int Known);
+
+    ChampionBuild Combine(ChampionBuild general, ChampionBuild? vs, int oppId, double chance, IReadOnlyList<PlayerView> enemies)
+    {
+        var known = enemies.Where(e => e.ChampionId > 0).ToList();
+        var (t, _) = Situational.Analyze(meta, new PlayerView { ChampionId = general.ChampionId, Position = general.Position }, known, null);
+        // Porcentagem de dano só vale com boa parte do time conhecida; cura/tanques/controle contam por campeão
+        var need = new Need(known.Count >= 3 && t.PhysicalPct >= 65, known.Count >= 3 && t.MagicPct >= 60,
+            t.Healers.Count >= 2, t.Tanks.Count >= 2, t.HardCc.Count >= 3, t, known.Count);
+
+        var vsGames = vs == null ? 0 : Math.Max(vs.Starters.Sum(s => s.Play), vs.Runes.Sum(r => r.Play));
+        var useVs = vs != null && vsGames >= MinVsGames;
+        var v = useVs ? vs : null;
+
+        var notes = new List<string>();
+
+        // Runas: confronto + geral; contra muito controle, fragmento de tenacidade no lugar do de vida
+        var runes = Rank(general.Runes, v?.Runes, r => $"{r.PrimaryStyle}:{string.Join(",", r.Primary)}|{r.SubStyle}:{string.Join(",", r.Secondary)}|{string.Join(",", r.Shards)}",
+            r => (r.Play, r.WinRate), _ => 0, out _);
+        if (need.Cc)
+        {
+            var changed = false;
+            runes = runes.Select(r =>
+            {
+                if (r.Shards.Length < 3 || r.Shards[2] is not (5011 or 5001)) return r;
+                changed = true;
+                var sh = r.Shards.ToArray(); sh[2] = Tenacity;
+                return r with { Shards = sh };
+            }).ToList();
+            if (changed) notes.Add($"tenacidade contra {Names(need.T.HardCc)}");
+        }
+
+        var boots = Rank(general.Boots, v?.Boots, s => s.Ids.FirstOrDefault().ToString(), s => (s.Play, s.WinRate),
+            s => 0.025 * ItemPoints(s.Ids.FirstOrDefault(), need, boots: true), out var bootsWhy);
+        var core = Rank(general.Core, v?.Core, s => string.Join(",", s.Ids), s => (s.Play, s.WinRate),
+            s => 0.006 * s.Ids.Sum(id => ItemPoints(id, need)), out var coreWhy);
+        var late = Rank(general.Late, v?.Late, s => s.Ids.FirstOrDefault().ToString(), s => (s.Play, s.WinRate),
+            s => 0.03 * ItemPoints(s.Ids.FirstOrDefault(), need), out var lateWhy);
+        var starters = Rank(general.Starters, v?.Starters, s => string.Join(",", s.Ids), s => (s.Play, s.WinRate), _ => 0, out _);
+
+        // Só conta como ajuste ao time quando o bônus do time mudou a 1ª opção
+        if (bootsWhy && boots.FirstOrDefault()?.Ids.FirstOrDefault() is int bootId && bootId > 0)
+            notes.Insert(0, $"{ItemName(bootId)}: {NeedText(bootId, need, boots: true)}");
+        if (coreWhy && core.FirstOrDefault() is { } c0 && c0.Ids.Select(id => (id, p: ItemPoints(id, need))).Where(x => x.p > 0).Select(x => x.id).FirstOrDefault() is int coreId && coreId > 0)
+            notes.Add($"{ItemName(coreId)}: {NeedText(coreId, need)}");
+        // Itens finais: o 1º que atende ao time (fora do núcleo) e que subiu por causa dele
+        var coreSet = core.FirstOrDefault()?.Ids ?? [];
+        if (lateWhy && notes.Count == 0 && late.Select(s => s.Ids.FirstOrDefault()).FirstOrDefault(id => !coreSet.Contains(id) && ItemPoints(id, need) > 0) is int lateId && lateId > 0)
+            notes.Add($"{ItemName(lateId)}: {NeedText(lateId, need)}");
+
+        var parts = new List<string>();
+        if (oppId > 0 && useVs) parts.Add($"Contra {ChampName(oppId)}{(chance < 0.95 ? " (provável)" : "")} {PosText(general.Position)}");
+        else if (oppId > 0) parts.Add($"Poucos jogos contra {ChampName(oppId)}: build geral");
+        if (notes.Count > 0) parts.Add(parts.Count == 0 ? "Ajustada ao time: " + string.Join(", ", notes.Take(2)) : string.Join(", ", notes.Take(2)));
+
+        return general with
+        {
+            Runes = runes.ToArray(), Boots = boots.ToArray(), Core = core.ToArray(), Late = late.ToArray(), Starters = starters.ToArray(),
+            Reason = parts.Count > 0 ? string.Join(" · ", parts) : null,
+            VsChampionId = useVs ? oppId : 0,
+        };
+    }
+
+    static double Smooth(double wr, int play, double prior, int k) => (wr * play + prior * k) / (play + k);
+
+    /// <summary>
+    /// Ordena as opções: vantagem suavizada no confronto (75%) + na build geral (25%), mais popularidade e o bônus do time.
+    /// <paramref name="teamChanged"/>: o bônus do time trocou a 1ª opção. A opção devolvida traz os números do confronto quando houver.
+    /// </summary>
+    static List<T> Rank<T>(IReadOnlyList<T> gen, IReadOnlyList<T>? vs, Func<T, string> key, Func<T, (int play, double wr)> st,
+        Func<T, double> team, out bool teamChanged) where T : class
+    {
+        static (double avg, long total) Base(IReadOnlyList<T>? l, Func<T, (int play, double wr)> st)
+        {
+            long p = 0; double w = 0;
+            foreach (var x in l ?? []) { var (pl, wr) = st(x); p += pl; w += wr * pl; }
+            return (p > 0 ? w / p : 0.5, p);
+        }
+        var (gBase, gTot) = Base(gen, st);
+        var (vBase, vTot) = Base(vs, st);
+        var gMap = new Dictionary<string, T>();
+        foreach (var x in gen) gMap.TryAdd(key(x), x);
+        var vMap = new Dictionary<string, T>();
+        foreach (var x in vs ?? []) vMap.TryAdd(key(x), x);
+        var keys = vMap.Keys.Concat(gMap.Keys).Distinct().ToList();
+
+        var scored = keys.Select(k =>
+        {
+            gMap.TryGetValue(k, out var g);
+            vMap.TryGetValue(k, out var v);
+            double gAdv = 0, gShare = 0, vShare = 0;
+            if (g != null) { var (pl, wr) = st(g); gAdv = Smooth(wr, pl, gBase, KGen) - gBase; gShare = gTot > 0 ? (double)pl / gTot : 0; }
+            double score;
+            if (vs is { Count: > 0 })
+            {
+                // A taxa da opção contra o oponente parte da taxa geral dela, deslocada pela dificuldade do confronto
+                var prior = gBase + gAdv + (vBase - gBase);
+                double vAdv = prior - vBase;
+                if (v != null) { var (pl, wr) = st(v); vAdv = Smooth(wr, pl, prior, KVs) - vBase; vShare = vTot > 0 ? (double)pl / vTot : 0; }
+                score = VsWeight * (vAdv + Pop * Math.Sqrt(vShare)) + (1 - VsWeight) * (gAdv + Pop * Math.Sqrt(gShare));
+            }
+            else score = gAdv + Pop * Math.Sqrt(gShare);
+            var item = v ?? g!;
+            return (item, score, bonus: team(item), common: vShare >= MinVsShare || gShare >= MinGenShare);
+        }).ToList();
+        // Nenhuma opção comum (lista curta demais): todas concorrem
+        if (!scored.Any(x => x.common)) scored = scored.Select(x => x with { common = true }).ToList();
+
+        var withTeam = scored.OrderByDescending(x => x.common).ThenByDescending(x => x.score + x.bonus).Select(x => x.item).ToList();
+        var noTeam = scored.OrderByDescending(x => x.common).ThenByDescending(x => x.score).FirstOrDefault().item;
+        teamChanged = withTeam.Count > 0 && !ReferenceEquals(withTeam[0], noTeam);
+        return withTeam;
+    }
+
+    /// <summary>Quantas necessidades do time inimigo o item atende (armadura, resistência mágica, anticura, contra tanques, tenacidade).</summary>
+    int ItemPoints(int id, Need n, bool boots = false)
+    {
+        if (!meta.Items.TryGetValue(id, out var it)) return 0;
+        int p = 0;
+        if (n.Phys && (it.Tags.Contains("Armor") || (boots && id == Steelcaps))) p++;
+        if (n.Magic && it.Tags.Contains("SpellBlock")) p++;
+        if (n.Cc && (it.Tags.Contains("Tenacity") || (boots && id == Mercurys))) p++;
+        if (!boots && n.Heal && AntiHeal.Contains(id)) p++;
+        if (!boots && n.Tanks && (VsTankItems.Contains(id) || it.Tags.Contains("ArmorPenetration") || it.Tags.Contains("MagicPenetration"))) p++;
+        return p;
+    }
+
+    string NeedText(int id, Need n, bool boots = false)
+    {
+        meta.Items.TryGetValue(id, out var it);
+        bool Has(string tag) => it?.Tags.Contains(tag) == true;
+        if (n.Phys && (Has("Armor") || (boots && id == Steelcaps))) return $"{n.T.PhysicalPct}% de dano físico";
+        if (n.Cc && (Has("Tenacity") || (boots && id == Mercurys))) return "muito controle";
+        if (n.Magic && Has("SpellBlock")) return $"{n.T.MagicPct}% de dano mágico";
+        if (n.Heal && AntiHeal.Contains(id)) return $"cura de {Names(n.T.Healers)}";
+        if (n.Tanks) return $"tanques ({Names(n.T.Tanks)})";
+        return "time inimigo";
+    }
+
+    string ChampName(int id) => meta.Champions.TryGetValue(id, out var c) ? c.Name : "?";
+    string ItemName(int id) => meta.Items.TryGetValue(id, out var it) ? it.Name : id.ToString();
+    string Names(IEnumerable<int> ids) => string.Join(", ", ids.Take(2).Select(ChampName));
+
+    static string PosText(string pos) => pos switch
+    {
+        Pos.Top => "no topo", Pos.Jungle => "na selva", Pos.Mid => "no meio", Pos.Adc => "no bot", Pos.Support => "no suporte", _ => "",
+    };
+}

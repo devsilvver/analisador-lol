@@ -228,14 +228,19 @@ function toast(msg) {
   toastTimer = setTimeout(() => (t.hidden = true), 4500);
 }
 
-const buildKey = (champ, pos, mode) => (mode && mode !== 'classic' ? `${champ}_${mode}` : `${champ}_${pos}`);
-async function getBuild(champ, pos, mode = 'classic') {
-  const key = buildKey(champ, pos, mode);
+const buildKey = (champ, pos, mode, ctx = '') => (mode && mode !== 'classic' ? `${champ}_${mode}` : `${champ}_${pos}${ctx ? '@' + ctx : ''}`);
+/** Na seleção, builds da sua rota vêm ajustadas ao oponente e ao time inimigo: o contexto entra na chave do cache. */
+function selCtx(pos, mode = 'classic') {
+  const cs = S.state?.champSelect;
+  return cs && (mode ?? 'classic') === 'classic' && pos && pos === cs.myPosition ? cs.buildCtx || '' : '';
+}
+async function getBuild(champ, pos, mode = 'classic', ctx = '') {
+  const key = buildKey(champ, pos, mode, ctx);
   if (S.builds[key]) return S.builds[key];
   if (S.loading[key]) return null;
   S.loading[key] = true;
   try {
-    const b = await call('build', { championId: champ, position: pos, mode });
+    const b = await call('build', { championId: champ, position: pos, mode, ctx });
     if (b) S.builds[key] = b;
     return b;
   } catch (e) {
@@ -560,7 +565,8 @@ function csBuild(cs, pos, mode) {
   const champ = csPreviewChamp(cs);
   if (!champ) return `<div class="card fill">${sec('Build')}<div class="muted">A build aparece assim que houver sugestões ou o seu campeão for escolhido.</div></div>`;
   const mine = champ === cs.myChampionId;
-  const key = buildKey(champ, pos, mode);
+  const ctx = selCtx(pos, mode);
+  const key = buildKey(champ, pos, mode, ctx);
   const b = mine && cs.myBuild ? cs.myBuild : S.builds[key];
   const idx = cs.suggestions.findIndex((x) => x.championId === champ);
   const title = mine ? (cs.myLocked ? '<b class="gold">Seu campeão</b>' : '<b class="gold">Seu campeão</b> · não confirmado') : `Prévia${idx >= 0 ? ` · sugestão ${idx + 1}` : ''}`;
@@ -570,7 +576,7 @@ function csBuild(cs, pos, mode) {
   if (b) body = buildCompact(b, { spells: mode !== 'arena', opp: cs.laneOpponent?.championId });
   else if (b === false) body = `<div class="muted">Sem estatísticas de ${esc(cname(champ))} para esta rota.</div>`;
   else {
-    if (!S.loading[key]) getBuild(champ, pos, mode).then((r) => { if (!r) S.builds[key] = false; if (S.page === 'live') renderPage(); });
+    if (!S.loading[key]) getBuild(champ, pos, mode, ctx).then((r) => { if (!r) S.builds[key] = false; if (S.page === 'live') renderPage(); });
     body = `<div class="muted">Carregando a build de ${esc(cname(champ))}…</div>`;
   }
   return `<div class="card fill build ${mine ? 'mine' : ''}">${sec(title, aside)}<div class="scroll">${body}</div></div>`;
@@ -745,6 +751,7 @@ function buildCompact(b, opts = {}) {
       <div class="name">${esc(cname(b.championId))} ${tierBadge(b.tier)}</div>
       <div class="meta">${mode === 'classic' ? POS_NAME[b.position] : esc(MODE_NAME[mode])} · ${num(b.play)} jogos${vs ? ` · <span class="${wrCls(vs.winRate)}">vs ${esc(cname(vs.championId))} ${pct(vs.winRate)}</span>` : ''}</div></div>
       ${hero}</div>
+    ${b.reason ? `<div class="why" title="${esc(b.reason)}&#10;Runas e itens escolhidos primeiro pelo confronto de rota, depois ajustados ao time inimigo">${esc(b.reason)}</div>` : ''}
     <div class="kv">
       ${page ? `<span class="lbl">Runas</span><div class="val">${runesRow(page)}</div>` : ''}
       <span class="lbl">Núcleo</span><div class="val items">${(b.core[0]?.ids ?? []).map((id, i) => (i ? '<span class="arrow">›</span>' : '') + itemImg(id, 'i32')).join('')}</div>
@@ -776,7 +783,7 @@ function renderBuild(b, opts = {}) {
   const hero = isArena && b.avgPlace ? kpi(dec(b.avgPlace, 2) + 'º', 'posição média', '', 'xl') : kpi(pct(b.winRate), 'vitórias', wrCls(b.winRate), 'xl');
   return `
   <div class="cd-head">${champImg(b.championId, 'c56')}
-    <div><div class="name">${esc(c?.name)} ${tierBadge(b.tier)}</div><div class="small muted">${mode === 'classic' ? POS_NAME[b.position] : esc(MODE_NAME[mode])} · patch ${esc(b.patch)} · ${num(b.play)} jogos</div></div>
+    <div><div class="name">${esc(c?.name)} ${tierBadge(b.tier)}</div><div class="small muted">${mode === 'classic' ? POS_NAME[b.position] : esc(MODE_NAME[mode])} · patch ${esc(b.patch)} · ${num(b.play)} jogos</div>${b.reason ? `<div class="why" title="${esc(b.reason)}">${esc(b.reason)}</div>` : ''}</div>
     <div class="stats">${hero}${isArena && b.avgPlace ? kpi(pct(b.firstRate ?? 0), '1º lugar', '', 'dim') + kpi(pct(b.winRate), 'top 4', '', 'dim') : ''}
       ${kpi(pct(b.pickRate), 'escolha', '', 'dim')}${b.banRate ? kpi(pct(b.banRate), 'banimento', '', 'dim') : ''}</div></div>
   <div class="cd-grid">
@@ -919,7 +926,7 @@ function buyCard(g, extra = '') {
     ${g.corePath.length || g.lateOptions.length ? `<div class="kv">
       ${g.corePath.length ? `<span class="lbl">Caminho</span><div class="val items">${g.corePath.map((s, i) => (i ? '<span class="arrow">›</span>' : '') + itemStep(s, 'i28')).join('')}${g.boots ? '<span class="arrow">+</span>' + itemStep(g.boots, 'i28') : ''}</div>` : ''}
       ${g.lateOptions.length ? `<span class="lbl">Opções</span><div class="val items">${g.lateOptions.map((s) => itemStep(s, 'i24')).join('')}</div>` : ''}
-    </div>` : ''}${extra}</div>`;
+    </div>` : ''}${g.build?.reason ? `<div class="why" title="${esc(g.build.reason)}&#10;Build escolhida primeiro pelo confronto de rota, depois ajustada ao time inimigo">${esc(g.build.reason)}</div>` : ''}${extra}</div>`;
 }
 
 /** Itens contra o time inimigo e o tipo de dano deles. */
@@ -1011,8 +1018,10 @@ function champDetail(champ, posWanted, posAct, onLoad, mode = 'classic', modeAct
   const positions = S.tier.filter((e) => e.championId === champ).sort((a, b) => b.roleRate - a.roleRate);
   const pos = positions.some((e) => e.position === posWanted) ? posWanted : positions[0]?.position ?? posWanted ?? null;
   const tabs = positions.map((e) => `<button class="${pos === e.position ? 'on' : ''}" data-act="${posAct}" data-v="${e.position}">${POS_NAME[e.position]} <span class="faint">${pct(e.roleRate, 0)}</span></button>`).join('');
-  const b = pos ? S.builds[`${champ}_${pos}`] : null;
-  if (pos && !b && !S.loading[`${champ}_${pos}`]) getBuild(champ, pos).then(onLoad);
+  const ctx = selCtx(pos);
+  const key = buildKey(champ, pos, 'classic', ctx);
+  const b = pos ? S.builds[key] : null;
+  if (pos && !b && !S.loading[key]) getBuild(champ, pos, 'classic', ctx).then(onLoad);
   const inSelect = !!S.state?.champSelect;
   return { tabs: mtabs + (tabs ? `<div class="seg">${tabs}</div>` : ''), pos, body: b ? renderBuild(b, { actions: true, spellsAllowed: inSelect }) : pos ? '<div class="muted">Carregando build…</div>' : '<div class="muted">Sem dados deste campeão no elo escolhido.</div>' };
 }

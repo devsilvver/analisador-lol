@@ -88,6 +88,9 @@ public sealed class Engine : IDisposable
     (int Champ, string Pos, string Region, string Tier)? shopBuild;
     ShopItems? shopItems;
     List<Slot> lastEnemies = [];
+    /// <summary>Última leitura da seleção: a build importada (runas, loja) usa o mesmo oponente e inimigos que a tela.</summary>
+    ChampSelectView? lastSelect;
+    readonly BuildAdvisor advisor;
     GameView? lastGame;
     Dictionary<int, string> knownPositions = [];
     HashSet<int>? owned;
@@ -112,6 +115,7 @@ public sealed class Engine : IDisposable
         Settings = settings;
         lcu = new LeagueClient(() => Settings.LeaguePath);
         analyzer = new Analyzer(meta, () => Settings);
+        advisor = new BuildAdvisor(meta);
         (shopBuild, shopItems) = LoadShopBuild();
     }
 
@@ -125,7 +129,7 @@ public sealed class Engine : IDisposable
             if (!File.Exists(ShopFile) || DateTime.Now - File.GetLastWriteTime(ShopFile) > TimeSpan.FromHours(3)) return (null, null);
             var n = JsonNode.Parse(File.ReadAllText(ShopFile))!;
             int[] Ids(string k) => (n[k] as JsonArray)?.Select(x => x!.GetValue<int>()).ToArray() ?? [];
-            var items = n["core"] is JsonArray ? new ShopItems(Ids("core"), Ids("boots"), Ids("late"), Ids("sit")) : null;
+            var items = n["core"] is JsonArray ? new ShopItems(Ids("core"), Ids("boots"), Ids("late"), Ids("sit")) { Reason = n["reason"]?.GetValue<string>() } : null;
             return ((n["champ"]!.GetValue<int>(), n["pos"]!.GetValue<string>(), n["region"]!.GetValue<string>(), n["tier"]!.GetValue<string>()), items);
         }
         catch { return (null, null); }
@@ -142,6 +146,7 @@ public sealed class Engine : IDisposable
             {
                 ["champ"] = b.Champ, ["pos"] = b.Pos, ["region"] = b.Region, ["tier"] = b.Tier,
                 ["core"] = Arr(shopItems?.Core), ["boots"] = Arr(shopItems?.Boots), ["late"] = Arr(shopItems?.Late), ["sit"] = Arr(shopItems?.Situational),
+                ["reason"] = shopItems?.Reason,
             }.ToJsonString());
         }
         catch { }
@@ -185,6 +190,7 @@ public sealed class Engine : IDisposable
             state.Client = new ClientInfo { Connected = true, Phase = "ChampSelect", Summoner = "Demonstração" };
             state.ChampSelect = await analyzer.ChampSelectAsync(new ChampSelectInput { Session = Demo.Session(dm), Mastery = Demo.Mastery, ManualPosition = manualPosition, ManualOpponentCell = manualOpponentCell, Mode = dm });
             ApplyParties(state.ChampSelect.Allies, Demo.Parties(state.ChampSelect.Allies));
+            lastSelect = state.ChampSelect;
             Publish(state);
             return 3000;
         }
@@ -227,6 +233,7 @@ public sealed class Engine : IDisposable
             if (phase is "ChampSelect" or "GameStart" or "InProgress" or "Reconnect") await RefreshMode();
             else if (phase is "None" or "Lobby" or "Desconectado") currentMode = Mode.Classic;
             else lastEnemies = [];
+            if (phase is not ("ChampSelect" or "GameStart" or "InProgress" or "Reconnect")) lastSelect = null;
             if (phase is "None" or "Lobby" or "Matchmaking" or "Desconectado") ResetParties();
             lastPhase = phase;
             PhaseChanged?.Invoke(phase);
@@ -254,6 +261,7 @@ public sealed class Engine : IDisposable
                     if (x.ChampionId > 0 && x.Position != null) knownPositions[x.ChampionId] = x.Position;
                 state.ChampSelect = view;
                 lastEnemies = view.Enemies;
+                lastSelect = view;
                 if (currentMode == Mode.Arena)
                     SaveArenaTeam(view.Allies.Where(a => !a.IsMe && a.Puuid != null).Select(a => new ArenaMate(a.Puuid!, a.Name, a.ChampionId)).ToList());
                 await AutoImport(view);
@@ -674,9 +682,11 @@ public sealed class Engine : IDisposable
         if (v.MyChampionId == 0 || pos == null || !(v.MyLocked || v.Final)) return;
         var key = $"{v.MyChampionId}-{pos}-{Settings.Region}-{Settings.Tier}";
         var notes = new List<string>();
-        if (Settings.AutoRunes && key != autoRunesKey && Mode.HasRunes(v.Mode))
+        // As runas seguem o oponente de rota: se ele aparecer ou mudar, a página "AL" é refeita
+        var runesKey = v.Mode == Mode.Classic ? key + "|vs" + BuildAdvisor.Ctx(v).Split('|')[0] : key;
+        if (Settings.AutoRunes && runesKey != autoRunesKey && Mode.HasRunes(v.Mode))
         {
-            autoRunesKey = key;
+            autoRunesKey = runesKey;
             var r = await ImportRunes(v.MyChampionId, pos, 0);
             if (r.StartsWith("Sem dados")) autoRunesKey = ""; // dados ainda não chegaram: tenta de novo
             else notes.Add(r);
@@ -690,7 +700,7 @@ public sealed class Engine : IDisposable
             else { spellTries = 0; notes.Add(r); }
         }
         // A build é reenviada sempre que um inimigo novo aparece: o bloco de situacionais acompanha o time adversário.
-        var setKey = key + "|" + string.Join(",", v.Enemies.Where(e => e.ChampionId > 0).Select(e => e.ChampionId).Order());
+        var setKey = key + "|" + (v.Mode == Mode.Classic ? BuildAdvisor.Ctx(v) : string.Join(",", v.Enemies.Where(e => e.ChampionId > 0).Select(e => e.ChampionId).Order()));
         if (Settings.AutoItemSet && setKey != autoSetKey)
         {
             var first = !autoSetKey.StartsWith(key + "|");
@@ -717,9 +727,20 @@ public sealed class Engine : IDisposable
     };
     public static string NormalizePos(string? raw) => ModeOfPos(raw) != null ? raw!.ToUpperInvariant() : Pos.From(raw) ?? Pos.Top;
 
-    Task<ChampionBuild?> BuildFor(int championId, string pos) => ModeOfPos(pos) is { } m
-        ? meta.GetModeBuildAsync(championId, m, Settings.Region)
-        : meta.GetBuildAsync(championId, pos, Settings.Region, Settings.Tier);
+    /// <summary>
+    /// Build usada para importar e para a prévia da seleção. Na sua rota durante a seleção: ajustada ao oponente de rota
+    /// e ao time inimigo, igual à da tela (BuildAdvisor); fora dela, a build geral.
+    /// </summary>
+    public Task<ChampionBuild?> BuildFor(int championId, string pos)
+    {
+        if (ModeOfPos(pos) is { } m) return meta.GetModeBuildAsync(championId, m, Settings.Region);
+        if (lastSelect is { } v && v.Mode == Mode.Classic && v.MyPosition == pos)
+        {
+            var (opp, chance) = BuildAdvisor.Opponent(v);
+            return advisor.GetAsync(championId, pos, Settings.Region, Settings.Tier, opp, chance, BuildAdvisor.Enemies(v.Enemies));
+        }
+        return meta.GetBuildAsync(championId, pos, Settings.Region, Settings.Tier);
+    }
 
     /// <summary>ARAM: pega um campeão do banco de trocas.</summary>
     public async Task<string> SwapBench(int championId)
@@ -772,7 +793,8 @@ public sealed class Engine : IDisposable
             ["current"] = true,
         };
         using var res = await lcu.SendAsync(HttpMethod.Post, "/lol-perks/v1/pages", body);
-        return res?.IsSuccessStatusCode == true ? "Runas importadas para o cliente." : $"O cliente recusou as runas ({(int?)res?.StatusCode}).";
+        return res?.IsSuccessStatusCode == true ? (build!.VsChampionId > 0 ? $"Runas contra {ChampName(build.VsChampionId)} importadas para o cliente." : "Runas importadas para o cliente.")
+            : $"O cliente recusou as runas ({(int?)res?.StatusCode}).";
     }
 
     public async Task<string> ImportItemSet(int championId, string position)
@@ -809,7 +831,8 @@ public sealed class Engine : IDisposable
         var bootIds = b.Boots.Take(3).Select(x => x.Ids[0]).Where(Valid).Distinct().ToArray();
         var lateIds = b.Late.Select(x => x.Ids[0]).Where(i => !coreIds.Contains(i) && !IsBoots(i) && meta.Items.TryGetValue(i, out var it) && it.Into.Length == 0).Distinct().Take(8).ToArray();
         int[] sitIds = [];
-        if (b.Core.FirstOrDefault() is { } core) blocks.Add(Block($"Build principal ({Pct(core.WinRate)} vitórias)", coreIds));
+        if (b.Core.FirstOrDefault() is { } core)
+            blocks.Add(Block(b.VsChampionId > 0 ? $"Build contra {ChampName(b.VsChampionId)} ({Pct(core.WinRate)} vitórias)" : $"Build principal ({Pct(core.WinRate)} vitórias)", coreIds));
         if (b.Prismatic.Length > 0) blocks.Add(Block("Itens prismáticos", b.Prismatic.Take(6).Select(x => x.Ids[0])));
         if (bootIds.Length > 0) blocks.Add(Block("Botas", bootIds));
         blocks.Add(Block("Opções finais", lateIds));
@@ -840,9 +863,9 @@ public sealed class Engine : IDisposable
         using var res = await lcu.SendAsync(HttpMethod.Put, path, current);
         if (res?.IsSuccessStatusCode != true) return $"O cliente recusou a build ({(int?)res?.StatusCode}).";
         shopBuild = (championId, position, Settings.Region, Settings.Tier);
-        shopItems = new ShopItems(coreIds, bootIds, lateIds, sitIds);
+        shopItems = new ShopItems(coreIds, bootIds, lateIds, sitIds) { Reason = b.Reason };
         SaveShopBuild();
-        Log.Write($"Build na loja: campeão {championId} {position}, {Settings.Region}/{Settings.Tier}, núcleo {string.Join(",", b.Core.FirstOrDefault()?.Ids ?? [])}");
+        Log.Write($"Build na loja: campeão {championId} {position}, {Settings.Region}/{Settings.Tier}, núcleo {string.Join(",", b.Core.FirstOrDefault()?.Ids ?? [])}{(b.Reason != null ? $" ({b.Reason})" : "")}");
         return "Build enviada para a loja do jogo.";
     }
 

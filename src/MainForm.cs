@@ -218,6 +218,8 @@ public sealed class MainForm : Form
                     var tier = await meta.GetTierListAsync(s.Region, s.Tier);
                     pos = tier?.Where(t => t.ChampionId == champ).OrderByDescending(t => t.RoleRate).FirstOrDefault()?.Position ?? Pos.Top;
                 }
+                // Na seleção, na sua rota: a mesma build ajustada ao oponente e ao time que será importada
+                if (Str("ctx") is { Length: > 0 }) return await engine.BuildFor(champ, pos);
                 return await meta.GetBuildAsync(champ, pos, s.Region, s.Tier);
             }
             case "importRunes": return await engine.ImportRunes(Int("championId"), Engine.NormalizePos(Str("position")), Int("index"));

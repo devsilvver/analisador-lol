@@ -78,6 +78,10 @@ public record ChampionBuild(int ChampionId, string Position, string Patch, doubl
     /// <summary>Arena: posição média e taxa de 1º lugar.</summary>
     public double? AvgPlace { get; init; }
     public double? FirstRate { get; init; }
+    /// <summary>Motivo curto da escolha (ex.: "Contra Darius no topo · Botas de Aço: 70% de dano físico"); vazio na build geral.</summary>
+    public string? Reason { get; init; }
+    /// <summary>Oponente de rota usado para escolher runas e itens (0 = build geral).</summary>
+    public int VsChampionId { get; init; }
 }
 
 public record AugmentStat(int Id, double WinRate, double PickRate, int Play, double? AvgPlace);
@@ -209,6 +213,8 @@ public class ChampSelectView
     public List<SynergyPick> MySynergy { get; set; } = [];
     public Matchup? MyMatchup { get; set; }
     public ChampionBuild? MyBuild { get; set; }
+    /// <summary>Contexto da build ajustada (oponente de rota + inimigos): a tela pede de novo a prévia quando ele muda.</summary>
+    public string BuildCtx { get; set; } = "";
     public DamageSplit? AllyDamage { get; set; }
     public DamageSplit? EnemyDamage { get; set; }
     public string Mode { get; set; } = AnalisadorLoL.Mode.Classic;
@@ -249,7 +255,11 @@ public class BuildStep
 }
 
 /// <summary>Itens exatos que foram para o conjunto da loja do jogo (a partida mostra os mesmos).</summary>
-public record ShopItems(int[] Core, int[] Boots, int[] Late, int[] Situational);
+public record ShopItems(int[] Core, int[] Boots, int[] Late, int[] Situational)
+{
+    /// <summary>Motivo da build enviada (contra quem e os ajustes ao time), para a tela da partida.</summary>
+    public string? Reason { get; init; }
+}
 
 public class SituationalItem
 {

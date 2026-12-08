@@ -36,6 +36,7 @@ public sealed class GameInput
 
 public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
 {
+    readonly BuildAdvisor advisor = new(meta);
     static readonly CultureInfo Br = CultureInfo.GetCultureInfo("pt-BR");
     static string Pct(double v) => (v * 100).ToString("0.0", Br) + "%";
     static string Num(int v) => v.ToString("N0", Br);
@@ -259,7 +260,12 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
         var candBuilds = new List<(OpponentCandidate c, ChampionBuild b)>();
         var candTasks = view.OpponentCandidates.Where(c => c.Chance >= 0.15).Take(3)
             .Select(async c => (c, b: await meta.GetBuildAsync(c.ChampionId, pos!, s.Region, s.Tier))).ToList();
-        var myBuildTask = view.MyChampionId > 0 && pos != null ? meta.GetBuildAsync(view.MyChampionId, pos, s.Region, s.Tier) : Task.FromResult<ChampionBuild?>(null);
+        // Sua build: 1º contra o oponente de rota, depois ajustada ao time inimigo (BuildAdvisor)
+        var (advOpp, advChance) = BuildAdvisor.Opponent(view);
+        view.BuildCtx = BuildAdvisor.Ctx(view);
+        var myBuildTask = view.MyChampionId > 0 && pos != null
+            ? advisor.GetAsync(view.MyChampionId, pos, s.Region, s.Tier, advOpp, advChance, BuildAdvisor.Enemies(view.Enemies))
+            : Task.FromResult<ChampionBuild?>(null);
         foreach (var t in candTasks) { var (c, b) = await t; if (b != null) candBuilds.Add((c, b)); }
         var oppBuild = candBuilds.FirstOrDefault(x => x.c.ChampionId == oppId).b;
         var myBuild = await myBuildTask;
@@ -732,7 +738,11 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
             var shop = input.ShopBuild is { } sb && sb.Champ == meP.ChampionId && sb.Pos == meP.Position ? sb : ((int, string, string, string)?)null;
             (view.BuildRegion, view.BuildTier) = shop is { } x ? (x.Item3, x.Item4) : (s.Region, s.Tier);
             view.SameAsShop = shop != null;
-            var build = await meta.GetBuildAsync(meP.ChampionId, meP.Position, view.BuildRegion, view.BuildTier);
+            // Contra o oponente de rota e o time inimigo (com os itens que eles já compraram)
+            var build = await advisor.GetAsync(meP.ChampionId, meP.Position, view.BuildRegion, view.BuildTier,
+                view.LaneOpponent?.ChampionId ?? 0, 1, view.Enemies);
+            // Com a build na loja, o motivo mostrado é o da build enviada (o jogo só lê a loja ao carregar)
+            if (build != null && shop != null) build = build with { Reason = input.ShopItems?.Reason };
             view.Build = build;
             if (build != null) FillBuildPath(view, build, meP, active, shop != null ? input.ShopItems : null);
             if (build != null && view.LaneOpponent != null)

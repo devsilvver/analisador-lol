@@ -336,6 +336,18 @@ public sealed partial class MetaService : IDisposable
             return ParseBuild(d, posStats, championId, position, AnalisadorLoL.Mode.Classic);
         });
 
+    /// <summary>
+    /// Build do campeão só nas partidas contra um oponente de rota (op.gg: <c>&amp;target_champion=</c>).
+    /// Mesma forma da build geral, mas com amostra bem menor: runas, itens, botas e iniciais de quem enfrentou esse campeão.
+    /// </summary>
+    public Task<ChampionBuild?> GetMatchupBuildAsync(int championId, string position, int opponentId, string region, string tier) =>
+        Cached($"buildvs_{region}_{tier}_{championId}_{position}_{opponentId}",
+            $"{OpGg}/{region}/champions/ranked/{championId}/{Pos.Url(position)}?tier={tier}&target_champion={opponentId}", node =>
+        {
+            var d = node["data"]!;
+            return ParseBuild(d, d["summary"]?["average_stats"], championId, position, AnalisadorLoL.Mode.Classic);
+        });
+
     /// <summary>Tier list de um modo sem rotas (ARAM, ARAM com aprimoramentos, Arena, URF, Nexus Blitz).</summary>
     public Task<List<ModeEntry>?> GetModeListAsync(string mode, string region) =>
         Cached($"mode_{region}_{mode}", $"{OpGg}/{region}/champions/{AnalisadorLoL.Mode.OpGg(mode)}", node =>
