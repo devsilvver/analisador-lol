@@ -24,7 +24,7 @@ Criado por **Guilherme Silvestrini** ([@devsilvver](https://github.com/devsilvve
 - **Todos os modos:** ranqueada, normal, escolha rápida, **ARAM** (compara o seu campeão com o banco de trocas),
   **ARAM com aprimoramentos**, **Arena** (aprimoramentos por raridade, itens prismáticos, sinergia com a dupla/trio),
   URF e Nexus Blitz.
-- **Perfil:** seu elo, resumo das últimas partidas, campeões mais jogados, maestrias e histórico recente.
+- **Perfil:** seu elo, resumo das últimas partidas, campeões mais jogados, maestrias e histórico recente; clique numa partida para ver os 10 jogadores (KDA, dano, ouro, CS, visão, itens, runas e elo), como no op.gg.
 - **Aceitar partidas automaticamente** (opcional).
 
 | Seleção de campeões | Arena |
