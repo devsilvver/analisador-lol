@@ -12,8 +12,10 @@ Criado por **Guilherme Silvestrini** ([@devsilvver](https://github.com/devsilvve
 ## O que faz
 
 - **Seleção de campeões:** as melhores escolhas para a sua rota, pelo meta do patch atual, pelo confronto contra o
-  oponente de rota, pela composição do seu time e pela sua maestria. Mostra counters do inimigo, sugestões de ban e o
-  elo dos aliados. Clique em qualquer campeão para ver runas, build, habilidades e confrontos.
+  oponente de rota, pela composição do seu time e pela sua maestria. Mostra a sinergia com o seu time, sugestões de
+  ban e o elo dos aliados. Clique em qualquer campeão para ver runas, build, habilidades e confrontos.
+- **Interface limpa:** o dado mais importante de cada tela em destaque (vitória contra o oponente, próxima compra,
+  diferença de ouro) e só o necessário na tela, para achar a informação rápido no meio da partida.
 - **Runas, feitiços e build:** importa para o cliente e envia a build para a **loja do jogo** (pode ser automático ao
   confirmar o campeão), com itens situacionais contra o time inimigo.
 - **Durante a partida:** próxima compra, build principal marcando o que você já tem, próxima habilidade, itens
