@@ -16,8 +16,10 @@ Criado por **Guilherme Silvestrini** ([@devsilvver](https://github.com/devsilvve
   ban e o elo dos aliados. Clique em qualquer campeão para ver runas, build, habilidades e confrontos.
 - **Interface limpa:** o dado mais importante de cada tela em destaque (vitória contra o oponente, próxima compra,
   diferença de ouro) e só o necessário na tela, para achar a informação rápido no meio da partida.
-- **Runas, feitiços e build:** importa para o cliente e envia a build para a **loja do jogo** (pode ser automático ao
-  confirmar o campeão), com itens situacionais contra o time inimigo.
+- **Runas, feitiços e build:** escolhidos primeiro pelo que funciona **contra o seu oponente de rota** (partidas só
+  desse confronto) e depois ajustados ao time inimigo inteiro (dano físico/mágico, cura, tanques, controle), com o
+  motivo na tela ("Contra Darius no topo · …"). Importa para o cliente e envia a build para a **loja do jogo** (pode
+  ser automático ao confirmar o campeão), com itens situacionais contra o time inimigo.
 - **Durante a partida:** próxima compra, build principal marcando o que você já tem, próxima habilidade, itens
   situacionais (anticura, resistências, penetração, visão), tipo de dano dos dois times, ouro de cada time e de cada
   rota, objetivos (torres, dragões, larvas, arauto, barão), **quem está em duo/trio** e o elo de todos.
