@@ -15,7 +15,8 @@ Criado por **Guilherme Silvestrini** ([@devsilvver](https://github.com/devsilvve
   oponente de rota, pela composição do seu time e pela sua maestria. Mostra a sinergia com o seu time, sugestões de
   ban e o elo dos aliados. Clique em qualquer campeão para ver runas, build, habilidades e confrontos.
 - **Interface limpa:** o dado mais importante de cada tela em destaque (vitória contra o oponente, próxima compra,
-  diferença de ouro) e só o necessário na tela, para achar a informação rápido no meio da partida.
+  diferença de ouro) e só o necessário na tela, para achar a informação rápido no meio da partida. A tela cresce
+  junto com a janela e usa o espaço que sobra (ordem das habilidades, ameaças do time inimigo, itens de cada jogador).
 - **Runas, feitiços e build:** escolhidos primeiro pelo que funciona **contra o seu oponente de rota** (partidas só
   desse confronto) e depois ajustados ao time inimigo inteiro (dano físico/mágico, cura, tanques, controle), com o
   motivo na tela ("Contra Darius no topo · …"). Importa para o cliente e envia a build para a **loja do jogo** (pode

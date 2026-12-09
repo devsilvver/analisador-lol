@@ -97,7 +97,20 @@ const kpi = (value, label, cls = '', size = '') => `<div class="kpi ${size}"><b 
 const emptyState = (title, text, extra = '') => `<div class="empty"><div><b>${title}</b><p>${text}</p>${extra}</div></div>`;
 const sw = (key, label, title = '') => `<label class="switch"${title ? ` title="${esc(title)}"` : ''}><input type="checkbox" data-set="${key}" ${S.settings?.[key] ? 'checked' : ''}>${label}</label>`;
 /** Quantas linhas cabem na altura da janela (as listas nunca rolam: mostram o que cabe). */
-const fitRows = (reserve, rowH, min, max) => Math.max(min, Math.min(max, Math.floor((innerHeight - reserve) / rowH)));
+// Escala: a tela cresce junto com a janela (base: 960×620 de área útil) para o conteúdo ocupar o espaço livre.
+// Cresce 60% do que a janela cresceu (até 1,4x); o resto do espaço vai para linhas maiores e mais informação.
+let Z = 1;
+function applyZoom() {
+  const raw = Math.min((innerWidth - 64) / 960, innerHeight / 620);
+  Z = Math.round(Math.max(1, Math.min(1.4, 1 + (raw - 1) * 0.6)) * 100) / 100;
+  const m = $('#main');
+  m.style.zoom = Z === 1 ? '' : String(Z);
+  m.style.height = Z === 1 ? '' : `${innerHeight / Z}px`;
+}
+/** Altura útil em pixels da interface (já descontada a escala). */
+const VH = () => innerHeight / Z;
+applyZoom();
+const fitRows = (reserve, rowH, min, max) => Math.max(min, Math.min(max, Math.floor((VH() - reserve) / rowH)));
 
 function champImg(id, cls = '') {
   const c = S.champs[id];
@@ -312,7 +325,7 @@ function renderPage() {
 }
 // A quantidade de linhas das listas depende da altura da janela
 let resizeTimer;
-addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (S.settings) { renderPage(); if (S.modal) renderModal(); } }, 150); });
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { applyZoom(); if (S.settings) { renderPage(); if (S.modal) renderModal(); } }, 150); });
 
 // ------------------------------------------------------------------ AO VIVO
 function renderLive() {
@@ -380,7 +393,9 @@ function renderProfile(p, c) {
   const k = games.reduce((s, m) => s + m.kills, 0), d = games.reduce((s, m) => s + m.deaths, 0), a = games.reduce((s, m) => s + m.assists, 0);
   const byChamp = {};
   for (const m of games) { const x = (byChamp[m.championId] ??= { id: m.championId, n: 0, w: 0 }); x.n++; x.w += m.win ? 1 : 0; }
-  const top = Object.values(byChamp).sort((x, y) => y.n - x.n || y.w - x.w).slice(0, 4);
+  const top = Object.values(byChamp).sort((x, y) => y.n - x.n || y.w - x.w).slice(0, VH() >= 700 ? 6 : 4);
+  // Maestrias: quantas linhas de 4 cabem embaixo dos outros cartões (a coluna fica sempre cheia)
+  const mastRows = Math.max(1, Math.min(3, Math.floor((VH() - 484 - (top.length > 4 ? 44 : 0)) / 71)));
   const avg = (v) => (n ? dec(v / n) : '0');
 
   // Lista sem rolagem: mostra as partidas que cabem. Com uma partida aberta, o detalhe ocupa o lugar de algumas linhas
@@ -423,7 +438,7 @@ function renderProfile(p, c) {
         <div class="form3">${kpi(n ? pct(wins / n, 0) : '—', `${wins}V ${n - wins}D`, wrCls(n ? wins / n : 0), 'l')}${kpi(kdaRatio(k, d, a), 'KDA', '', 'l')}${kpi(`${avg(k)}/${avg(d)}/${avg(a)}`, 'média por jogo', '', '')}</div>
         <div class="tops">${top.map((x) => `<div class="top click" data-act="champ" data-c="${x.id}">${champImg(x.id, 'c28')}<div style="min-width:0"><div class="small one"><b>${esc(cname(x.id))}</b></div><div class="small muted">${x.n} jogo${x.n > 1 ? 's' : ''} · <span class="${wrCls(x.w / x.n)}">${pct(x.w / x.n, 0)}</span></div></div></div>`).join('')}</div>
       </div>
-      ${p.mastery.length ? `<div class="card">${sec('Maiores maestrias')}<div class="masts">${p.mastery.slice(0, 4).map((m) => `<div class="mast click" data-act="champ" data-c="${m.championId}">${champImg(m.championId, 'c32')}<b class="one" style="max-width:100%">${esc(cname(m.championId))}</b><span class="muted">${num(Math.round(m.points / 1000))} mil</span></div>`).join('')}</div></div>` : ''}
+      ${p.mastery.length ? `<div class="card fill">${sec('Maiores maestrias')}<div class="masts">${p.mastery.slice(0, mastRows * 4).map((m) => `<div class="mast click" data-act="champ" data-c="${m.championId}">${champImg(m.championId, 'c32')}<b class="one" style="max-width:100%">${esc(cname(m.championId))}</b><span class="muted">${num(Math.round(m.points / 1000))} mil</span></div>`).join('')}</div></div>` : ''}
     </div>
     <div class="col"><div class="card fill">${sec('Partidas recentes', `${p.matches.length > 0 ? 'clique numa partida para ver os detalhes' : ''}`)}<div class="mlist">${rows || '<div class="muted">Sem partidas recentes.</div>'}</div></div></div>
   </div></div>`;
@@ -507,10 +522,10 @@ function slotHtml(s, opp, enemy) {
       ${sub ? `<div class="sub one">${sub}</div>` : ''}</div></div>`;
 }
 
-function teamsCard(cs, opp, mode) {
+function teamsCard(cs, opp, mode, fit = false) {
   const arena = mode === 'arena';
   const enemies = cs.enemies.some((e) => e.championId) || mode === 'classic';
-  return `<div class="card teams">
+  return `<div class="card teams ${fit ? 'fit' : 'fill'}">
     <div class="tsec">${sec(arena ? arenaTxt(cs.allies.length, 0).mine : 'Seu time')}${cs.allies.map((s) => slotHtml(s, false, false)).join('')}${dmgBar(cs.allyDamage, '')}</div>
     ${enemies ? `<div class="tsec them">${sec('Inimigo')}${cs.enemies.map((s) => slotHtml(s, opp && s.cellId === opp.cellId, true)).join('')}${dmgBar(cs.enemyDamage, '')}</div>` : ''}
   </div>`;
@@ -573,7 +588,7 @@ function csBuild(cs, pos, mode) {
   const aside = (!mine && cs.myChampionId ? `<button class="btn sm ghost" data-act="preview" data-c="0">Voltar ao seu</button>` : '')
     + (b ? `<button class="btn sm" data-act="champ" data-c="${b.championId}" data-p="${b.position}" data-m="${b.mode ?? mode}">Detalhes</button>` : '');
   let body;
-  if (b) body = buildCompact(b, { spells: mode !== 'arena', opp: cs.laneOpponent?.championId });
+  if (b) body = buildCompact(b, { spells: mode !== 'arena', opp: cs.laneOpponent?.championId, skills: VH() >= 670 });
   else if (b === false) body = `<div class="muted">Sem estatísticas de ${esc(cname(champ))} para esta rota.</div>`;
   else {
     if (!S.loading[key]) getBuild(champ, pos, mode, ctx).then((r) => { if (!r) S.builds[key] = false; if (S.page === 'live') renderPage(); });
@@ -691,10 +706,19 @@ function renderModeSelect(cs) {
   })}
   ${cs.notice ? `<div class="banner">${esc(cs.notice)}</div>` : ''}
   <div class="cs-grid">
-    <div class="col">${teamsCard(cs, null, mode)}</div>
+    <div class="col">${mode === 'arena' ? teamsCard(cs, null, mode, true) + arenaAugCard(cs, pos, mode) : teamsCard(cs, null, mode)}</div>
     <div class="col"><div class="card fill picks ${cs.myTurnToPick ? 'turn' : ''}">${sec(title, 'clique para ver a build')}<div class="sug-list">${sugs || '<div class="muted">Sem sugestões ainda.</div>'}</div></div></div>
     <div class="col">${csBuild(cs, pos, mode)}</div>
   </div></div>`;
+}
+
+/** Arena: aprimoramentos do campeão da coluna da build, embaixo da dupla (ocupa a coluna da esquerda). */
+function arenaAugCard(cs, pos, mode) {
+  const champ = csPreviewChamp(cs);
+  const b = champ === cs.myChampionId && cs.myBuild ? cs.myBuild : S.builds[buildKey(champ, pos, mode, selCtx(pos, mode))];
+  if (!b?.augments?.length) return '';
+  const rows = Math.floor((VH() - 24 - 54 - 8 - (60 + cs.allies.length * 46) - 8 - 44 - 3 * 26) / 46);
+  return `<div class="card fill aug-side">${sec(`Aprimoramentos · ${esc(cname(b.championId))}`)}${augmentsHtml(b, Math.max(1, Math.floor(rows / 3)), 'stack')}</div>`;
 }
 
 // ------------------------------------------------------------------ BUILD
@@ -747,12 +771,17 @@ function buildCompact(b, opts = {}) {
   const vs = opts.opp ? (b.counters ?? []).find((m) => m.championId === opts.opp) : null;
   const mus = (list) => `<div class="val mus">${list.map((m) => `<div class="mu click" data-act="champ" data-c="${m.championId}" data-p="${b.position}" title="${esc(cname(m.championId))}: ${pct(m.winRate)} em ${num(m.play)} jogos">${champImg(m.championId, 'c28')}<span class="${wrCls(m.winRate)}">${pct(m.winRate, 0)}</span></div>`).join('')}</div>`;
   const hero = isArena && b.avgPlace ? kpi(dec(b.avgPlace, 2) + 'º', 'posição média', '', 'l') : kpi(pct(b.winRate), 'vitórias', wrCls(b.winRate), 'l');
+  // Linhas da tabela: o espaço que sobra no cartão é dividido entre elas, até um limite (poucas linhas não ficam soltas)
+  const kvRows = [page, true, b.starters[0], late.length, true, strong.length, weak.length].filter(Boolean).length;
+  const withSkills = !isArena && skill?.order?.length && (opts.skills || kvRows <= 5);
+  // Arena: prismáticos que cabem embaixo da tabela
+  const prisms = isArena ? Math.max(3, Math.min(8, Math.floor((VH() - 270 - kvRows * 44) / 46))) : 0;
   return `<div class="bc-head">${champImg(b.championId, 'c44')}<div class="grow">
       <div class="name">${esc(cname(b.championId))} ${tierBadge(b.tier)}</div>
       <div class="meta">${mode === 'classic' ? POS_NAME[b.position] : esc(MODE_NAME[mode])} · ${num(b.play)} jogos${vs ? ` · <span class="${wrCls(vs.winRate)}">vs ${esc(cname(vs.championId))} ${pct(vs.winRate)}</span>` : ''}</div></div>
       ${hero}</div>
     ${b.reason ? `<div class="why" title="${esc(b.reason)}&#10;Runas e itens escolhidos primeiro pelo confronto de rota, depois ajustados ao time inimigo">${esc(b.reason)}</div>` : ''}
-    <div class="kv">
+    <div class="kv" style="--r:${kvRows}">
       ${page ? `<span class="lbl">Runas</span><div class="val">${runesRow(page)}</div>` : ''}
       <span class="lbl">Núcleo</span><div class="val items">${(b.core[0]?.ids ?? []).map((id, i) => (i ? '<span class="arrow">›</span>' : '') + itemImg(id, 'i32')).join('')}</div>
       ${b.starters[0] ? `<span class="lbl">Início</span><div class="val items">${b.starters[0].ids.map((id) => itemImg(id, 'i24')).join('')}
@@ -763,7 +792,8 @@ function buildCompact(b, opts = {}) {
       ${strong.length ? `<span class="lbl good">Forte vs</span>${mus(strong)}` : ''}
       ${weak.length ? `<span class="lbl bad">Fraco vs</span>${mus(weak)}` : ''}
     </div>
-    ${isArena ? prismaticHtml(b, [], 3, true) : ''}`;
+    ${withSkills ? `<div class="bc-sk">${skillGrid(skill.order.slice(0, 18), null, 'wide')}</div>` : ''}
+    ${isArena ? `<div class="bc-sk">${prismaticHtml(b, [], prisms, true)}</div>` : ''}`;
 }
 
 /** Build completa: janela de detalhes e página Campeões, em três colunas (runas | itens | confrontos). */
@@ -775,6 +805,7 @@ function renderBuild(b, opts = {}) {
   const sets = (arr, n) => arr.slice(0, n).map((s) => `<div class="bset"><div class="items">${s.ids.map((id, i) => (i ? '<span class="arrow">›</span>' : '') + itemImg(id, 'i32')).join('')}</div>
     <div class="meta"><b class="${wrCls(s.winRate)}">${pct(s.winRate)}</b><br>${pct(s.pickRate, 0)} escolha</div></div>`).join('');
   const known = b.counters.filter((m) => m.play >= 100).sort((a, z) => z.winRate - a.winRate);
+  const nMu = Math.min(Math.floor(known.length / 2), VH() >= 740 ? 8 : VH() >= 680 ? 7 : 5) || Math.min(5, known.length);
   const wl = (list) => `<div class="wl">${list.map((m) => `<div class="w click" data-act="champ" data-c="${m.championId}" data-p="${b.position}">${champImg(m.championId, 'c24')}<span class="one">${esc(cname(m.championId))}</span><b class="${wrCls(m.winRate)}">${pct(m.winRate)}</b></div>`).join('')}</div>`;
   const skill = b.skills[0];
   const late = b.late.filter((l) => !b.core[0]?.ids.includes(l.ids[0]) && !(S.items[l.ids[0]]?.into?.length)).slice(0, 8);
@@ -793,15 +824,16 @@ function renderBuild(b, opts = {}) {
         <div class="small muted" style="margin-top:2px">${pct(page.winRate)} vitórias · ${num(page.play)} jogos</div>` : ''}
       ${skill ? `<div class="h3">Habilidades ${skill.priority.length ? `<span class="prio" style="margin-left:6px">${skill.priority.join(' › ')}</span>` : ''}</div>${skillGrid(skill.order, opts.skillNow)}` : ''}
       ${b.spells.length ? `<div class="h3">Feitiços</div><div class="row">${b.spells.slice(0, 2).map((x) => `<div class="items">${x.ids.map((id) => spellImg(id, 'i28')).join('')}<span class="small muted" style="margin:0 8px 0 2px">${pct(x.pickRate, 0)}</span></div>`).join('')}</div>` : ''}
+      ${VH() >= 680 && b.runes.length > 1 ? `<div class="h3">Outras páginas de runas</div>${b.runes.slice(0, 3).map((r, i) => (r === page ? '' : `<div class="rpage click" data-act="runeidx" data-v="${i}" title="Usar esta página">${runesRow(r)}<span class="small muted"><b class="${wrCls(r.winRate)}">${pct(r.winRate)}</b> · ${pct(r.pickRate, 0)} escolha</span></div>`)).join('')}` : ''}
     </div>
     <div>
-      ${sec('Itens principais')}${sets(b.core, 3)}
+      ${sec('Itens principais')}${sets(b.core, VH() >= 700 ? 5 : 3)}
       ${b.starters.length ? `<div class="h3">Iniciais</div>${sets(b.starters, 2)}` : ''}
       ${b.boots.length ? `<div class="h3">Botas</div><div class="items">${b.boots.slice(0, 3).map((x) => itemImg(x.ids[0], 'i28')).join('')}</div>` : ''}
       ${late.length ? `<div class="h3">Últimos itens</div><div class="items" style="flex-wrap:wrap">${late.map((l) => itemImg(l.ids[0], 'i28')).join('')}</div>` : ''}
     </div>
     <div>
-      ${known.length ? `${sec('<span class="good">Forte contra</span>')}${wl(known.slice(0, 5))}<div class="h3 bad">Fraco contra</div>${wl(known.slice(-5).reverse())}` : sec('Confrontos') + '<div class="muted small">Sem dados suficientes.</div>'}
+      ${known.length ? `${sec('<span class="good">Forte contra</span>')}${wl(known.slice(0, nMu))}<div class="h3 bad">Fraco contra</div>${wl(known.slice(-nMu).reverse())}` : sec('Confrontos') + '<div class="muted small">Sem dados suficientes.</div>'}
       ${partners.length ? `<div class="h3">Melhores parceiros</div><div class="strip" style="flex-wrap:wrap">${partners.map((x) => `<div class="cell">${champImg(x.championId, 'c28')}<span class="${wrCls(x.winRate)}">${x.avgPlace ? dec(x.avgPlace) + 'º' : pct(x.winRate, 0)}</span></div>`).join('')}</div>` : ''}
     </div>
   </div>
@@ -872,7 +904,8 @@ function playerSide(p, side, enemy) {
   return `<div class="pl ${side}"${partyAttr(p.party, enemy)}>
     <div class="av click ${p.isDead ? 'dead' : ''}" ${click} title="${esc(name)}${p.rank ? ' · ' + esc((RANK_PT[p.rank.tier] ?? p.rank.tier) + ' ' + (p.rank.division ?? '')) : ''}">${champImg(p.championId, 'c32')}<span class="lv">${p.level}</span>${p.isDead ? `<span class="rsp">${Math.ceil(p.respawn)}</span>` : ''}</div>
     <div class="who"><div class="nm"><span class="click one" ${click}>${esc(cname(p.championId))}</span>${p.isMe ? '<span class="tag me">você</span>' : ''}${partyTag(p.party, enemy)}</div>
-      <div class="sm2 tnum"><b style="color:var(--text2)">${p.kills}/${p.deaths}/${p.assists}</b>${arena ? '' : ` · ${p.cs} CS`}</div></div>
+      <div class="sm2 tnum"><b style="color:var(--text2)">${p.kills}/${p.deaths}/${p.assists}</b>${arena ? '' : ` · ${p.cs} CS`}</div>
+      <div class="rk2 one">${esc(name)}${p.rank?.tier ? ` · ${rankText(p.rank)}` : ''}</div></div>
     <div class="items wide-only">${[0, 1, 2, 3, 4, 5].map((i) => itemImg(items[i] ?? 0, 'i20')).join('')}</div>
     <div class="pgold"><span class="coin"></span>${num(p.itemGold)}</div>
   </div>`;
@@ -883,7 +916,7 @@ function lanesBoard(g) {
   const extraA = g.allies.filter((p) => !POS.includes(p.position)), extraE = g.enemies.filter((p) => !POS.includes(p.position));
   for (let i = 0; i < Math.max(extraA.length, extraE.length); i++) rows.push({ pos: null, a: extraA[i], e: extraE[i] });
   const max = Math.max(1500, ...rows.map((r) => Math.abs((r.a?.itemGold ?? 0) - (r.e?.itemGold ?? 0))));
-  return `<div class="card lanes">${rows.map((r) => {
+  return `<div class="card lanes board">${rows.map((r) => {
     const d = (r.a?.itemGold ?? 0) - (r.e?.itemGold ?? 0);
     const w = Math.min(50, (Math.abs(d) / max) * 50);
     const dcs = (r.a?.cs ?? 0) - (r.e?.cs ?? 0);
@@ -900,9 +933,9 @@ function lanesBoard(g) {
 
 function teamsBoard(g) {
   const sorted = (l) => [...l].sort((a, b) => b.itemGold - a.itemGold);
-  const col = (list, enemy, title) => `<div class="card lanes" style="flex:1;min-width:0">${sec(`<span class="${enemy ? 'enemy' : 'ally'}">${title}</span>`)}
+  const col = (list, enemy, title) => `<div class="card lanes board" style="flex:1;min-width:0">${sec(`<span class="${enemy ? 'enemy' : 'ally'}">${title}</span>`)}
     ${sorted(list).map((p) => `<div class="lane one ${p.isMe ? 'mine' : ''}">${playerSide(p, 'l', enemy)}</div>`).join('')}</div>`;
-  return `<div class="row" style="align-items:stretch;gap:8px">${col(g.allies, false, 'Seu time')}${col(g.enemies, true, 'Inimigo')}</div>`;
+  return `<div class="row boards">${col(g.allies, false, 'Seu time')}${col(g.enemies, true, 'Inimigo')}</div>`;
 }
 
 /** Arena: adversários em blocos pequenos (a partida não informa os times deles). */
@@ -932,15 +965,48 @@ function buyCard(g, extra = '') {
 /** Itens contra o time inimigo e o tipo de dano deles. */
 function sitCard(g, fill = true) {
   const t = g.threats;
-  const sit = g.situational.length ? g.situational.slice(0, 4).map((s) => `<div class="sit">${itemImg(s.itemId, 'i32')}<div class="grow" style="min-width:0">
+  const sit = g.situational.length ? g.situational.slice(0, fill && VH() >= 700 ? 6 : 4).map((s) => `<div class="sit">${itemImg(s.itemId, 'i32')}<div class="grow" style="min-width:0">
       <div class="an"><span class="one">${esc(S.items[s.itemId]?.name ?? s.itemId)}</span>${g.sameAsShop ? (s.inShop ? '<span class="tag good" title="Também está no conjunto AL da loja">na loja</span>' : '<span class="tag" title="Não está no conjunto da loja: o time inimigo só apareceu depois que a build foi enviada (procure pelo nome na loja)">fora da loja</span>') : ''}</div>
       <div class="rs one">${esc(s.reason)}</div></div></div>`).join('')
     : '<div class="muted small">Nenhuma ameaça específica: siga a build.</div>';
   const chip = (label, ids) => (ids.length ? `${label}: <b>${ids.slice(0, 3).map((id) => esc(cname(id))).join(', ')}</b>` : '');
   const chips = [chip('Cura', t.healers), chip('Tanques', t.tanks), chip('Invisíveis', t.stealth)].filter(Boolean).join(' · ');
-  return `<div class="card ${fill ? 'fill' : ''}">${sec('Contra o time deles')}${sit}
-    ${dmgBar({ physical: t.physicalPct, magic: t.magicPct, true: t.truePct }, 'Dano inimigo')}
-    ${chips ? `<div class="chips one">${chips}</div>` : ''}</div>`;
+  return `<div class="card sitc ${fill ? 'fill' : ''}">${sec('Contra o time deles')}${sit}
+    ${fill ? threatsHtml(g) : ''}
+    <div class="foot">${dmgBar({ physical: t.physicalPct, magic: t.magicPct, true: t.truePct }, 'Dano inimigo')}
+    ${chips ? `<div class="chips one">${chips}</div>` : ''}</div></div>`;
+}
+
+/**
+ * Ameaças: os inimigos do mais rico para o mais pobre, com o tipo de dano, a função e se estão à frente ou atrás
+ * do resto do time deles. Mostra só as linhas que cabem no cartão (as outras ficam em linhas de altura zero).
+ */
+function threatsHtml(g) {
+  const list = [...g.enemies].filter((p) => p.championId).sort((a, b) => b.itemGold - a.itemGold);
+  if (!list.length) return '';
+  const avg = list.reduce((s, p) => s + p.itemGold, 0) / list.length;
+  const t = g.threats;
+  const rows = list.map((p) => {
+    const c = S.champs[p.championId];
+    const dt = !c ? '' : c.magic > c.attack + 2 ? '<span class="dt mag">Mágico</span>' : c.attack > c.magic + 2 ? '<span class="dt phys">Físico</span>' : '<span class="dt mix">Misto</span>';
+    const role = c?.tags?.[0] ? ROLE_PT[c.tags[0]] ?? c.tags[0] : '';
+    const flags = [t.healers.includes(p.championId) ? 'cura' : '', t.tanks.includes(p.championId) ? 'tanque' : '', t.stealth.includes(p.championId) ? 'invisível' : ''].filter(Boolean).join(' · ');
+    const lead = avg > 0 ? p.itemGold / avg : 1;
+    const state = lead >= 1.15 ? '<span class="tag bad" title="Mais ouro em itens que a média do time deles">forte</span>'
+      : lead <= 0.85 ? '<span class="tag" title="Menos ouro em itens que a média do time deles">atrás</span>' : '';
+    return `<div class="thr click ${p.isDead ? 'dead' : ''}" data-act="champ" data-c="${p.championId}" data-p="${p.position ?? ''}">${champImg(p.championId, 'c24')}
+      <div class="grow" style="min-width:0"><div class="an one">${esc(cname(p.championId))} <span class="faint">${esc([role, flags].filter(Boolean).join(' · '))}</span></div></div>
+      ${state}${dt}<span class="kd tnum">${p.kills}/${p.deaths}/${p.assists}</span></div>`;
+  }).join('');
+  return `<div class="h3 thr-h">Ameaças <span class="faint">· do mais rico ao mais pobre</span></div><div class="thr-list">${rows}</div>`;
+}
+
+/** Ordem das habilidades da build (a próxima a subir marcada). Só entra quando sobra altura. */
+function skillsCard(g) {
+  const sk = g.build?.skills?.[0];
+  if (!sk?.order?.length || VH() < 640) return '';
+  return `<div class="card">${sec('Habilidades', sk.priority?.length ? `<span class="prio">${sk.priority.join(' › ')}</span>` : '')}
+    ${skillGrid(sk.order.slice(0, 18), g.nextSkillIndex, 'wide')}</div>`;
 }
 
 function renderGame(g) {
@@ -951,8 +1017,8 @@ function renderGame(g) {
     return `<div class="page">${scoreboard(g)}
       ${g.arenaTeamKnown ? '' : '<div class="banner">Não deu para saber o seu time: o app não viu a seleção de campeões. Deixe-o aberto (pode ser na bandeja) antes da próxima.</div>'}
       <div class="game-grid arena">
-        <div class="col">${buyCard(g)}${g.build?.prismatic?.length ? `<div class="card fill"><div class="scroll" style="margin-top:-10px">${prismaticHtml(g.build, me.items, 6, true)}</div></div>` : ''}</div>
-        <div class="col"><div class="card fill">${sec('Aprimoramentos recomendados')}<div class="scroll">${g.build ? augmentsHtml(g.build, innerHeight < 760 ? 3 : 4, 'stack') : '<div class="muted">Sem aprimoramentos.</div>'}</div></div></div>
+        <div class="col">${buyCard(g)}${g.build?.prismatic?.length ? `<div class="card fill"><div class="scroll" style="margin-top:-10px">${prismaticHtml(g.build, me.items, VH() >= 680 ? 8 : VH() >= 640 ? 5 : 4, true)}</div></div>` : ''}</div>
+        <div class="col"><div class="card fill">${sec('Aprimoramentos recomendados')}<div class="scroll">${g.build ? augmentsHtml(g.build, VH() >= 800 ? 5 : VH() >= 670 ? 4 : 3, 'stack') : '<div class="muted">Sem aprimoramentos.</div>'}</div></div></div>
         <div class="col"><div class="card lanes">${sec(`<span class="ally">${mine}</span>`)}${g.allies.map((p) => `<div class="lane one ${p.isMe ? 'mine' : ''}">${playerSide(p, 'l', false)}</div>`).join('')}</div>
           ${arenaFoes(g)}${sitCard(g, false)}</div>
       </div></div>`;
@@ -960,7 +1026,7 @@ function renderGame(g) {
   const board = g.mode && g.mode !== 'classic' ? teamsBoard(g) : lanesBoard(g);
   return `<div class="page">${scoreboard(g)}
     <div class="game-grid">
-      <div class="col">${buyCard(g)}${sitCard(g, false)}</div>
+      <div class="col">${buyCard(g)}${skillsCard(g)}${sitCard(g, true)}</div>
       <div class="col">${board}</div>
     </div></div>`;
 }
@@ -1058,7 +1124,7 @@ function renderChamps() {
   if (S.champSel) {
     const d = champDetail(S.champSel, S.champPos, 'cpos', () => S.page === 'champs' && renderPage(), S.champMode, 'cmode');
     return `<div class="page"><div class="row" style="flex:none"><button class="btn ghost" data-act="closechamp">‹ Campeões</button><div class="cd-tabs grow">${d.tabs ?? ''}</div></div>
-      <div class="card fill"><div class="scroll">${d.body}</div></div></div>`;
+      <div class="card fill"><div class="scroll cd-wrap">${d.body}</div></div></div>`;
   }
   const q = norm(S.query);
   const list = S.champList.filter((c) => !q || norm(c.name).includes(q) || norm(c.key).includes(q));

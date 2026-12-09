@@ -266,7 +266,7 @@ input[type=range] { accent-color: var(--accent); width: 120px; }
 .tug { position: relative; height: 4px; border-radius: 99px; background: var(--s3); margin-top: 6px; overflow: hidden; }
 .tug i { position: absolute; top: 0; bottom: 0; }
 .tug::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: var(--bg); }
-.game-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: clamp(300px, 34%, 400px) minmax(0, 1fr); gap: 8px; align-items: start; }
+.game-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: clamp(300px, 34%, 400px) minmax(0, 1fr); gap: 8px; align-items: stretch; }
 .game-grid > .col { max-height: 100%; }
 .game-grid.arena { grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr); }
 .game-grid > .col { overflow: hidden; }
@@ -318,7 +318,8 @@ input[type=range] { accent-color: var(--accent); width: 120px; }
 .ldiff .bar2 { position: relative; height: 3px; border-radius: 99px; background: var(--s3); margin-top: 3px; }
 .ldiff .bar2 i { position: absolute; top: 0; bottom: 0; border-radius: 99px; }
 .wide-only { display: none; }
-@media (min-width: 1300px) { .wide-only { display: flex; } }
+.lanes { container: lanew / inline-size; }
+@container lanew (min-width: 720px) { .wide-only { display: flex; } }
 
 /* arena */
 .foes { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 6px; }
@@ -448,7 +449,7 @@ input[type=range] { accent-color: var(--accent); width: 120px; }
 /* ---------- ajustes ---------- */
 .set-grid { columns: 380px 3; column-gap: 8px; }
 .set-grid > .card { break-inside: avoid; margin-bottom: 8px; }
-.opt { display: flex; gap: 12px; align-items: center; padding: 5px 0; }
+.opt { display: flex; gap: 12px; align-items: center; padding: 4px 0 5px; }
 .opt + .opt { border-top: 1px solid var(--line); }
 .opt .ol { flex: 1; min-width: 0; }
 .opt .ol b { display: block; font-weight: 500; font-size: 12.5px; color: var(--text); }
@@ -475,3 +476,85 @@ input[type=range] { accent-color: var(--accent); width: 120px; }
 .t-mag { color: var(--magic); } .t-phys { color: var(--phys); } .t-true { color: var(--truedmg); }
 .t-heal { color: var(--good); } .t-spd { color: #7fc0ff; } .t-mana { color: #5aa9ff; } .t-kw { color: #f3cf86; }
 .t-rules { color: var(--muted); }
+
+/* ---------- preencher o espaço da janela (09/12/2026): cartões esticam até o fim e crescem com a altura que sobra */
+/* Partida: quadro das rotas até o fim da coluna; linhas, ícones e textos crescem conforme a altura dele */
+.lanes.board { flex: 1 1 0; min-height: 236px; display: flex; flex-direction: column; container-name: lanew lanesh; container-type: size; }
+.lanes.board > .lane { flex: 1 1 0; min-height: 40px; }
+.row.boards { flex: 1 1 0; min-height: 0; align-items: stretch; gap: 8px; }
+.row.boards > .lanes.board { min-height: 0; }
+.rk2 { display: none; font-size: 11px; color: var(--faint); }
+@container lanesh (min-height: 330px) {
+  .lane .av .ci.c32 { width: 40px; height: 40px; border-radius: 9px; }
+  .lane .who .nm { font-size: 13.5px; }
+  .lane .who .sm2 { font-size: 12px; }
+  .lane .pgold { font-size: 14.5px; }
+  .lane .ldiff .v { font-size: 16px; }
+  .lane .rk2 { display: block; }
+}
+@container lanesh (min-height: 440px) {
+  .lane .av .ci.c32 { width: 48px; height: 48px; border-radius: 11px; }
+  .lane .who .nm { font-size: 15px; }
+  .lane .pgold { font-size: 16px; }
+  .lane .ldiff .v { font-size: 18px; }
+  .lane .ldiff .p { font-size: 11px; }
+  .lane .items .ii.i20 { width: 24px; height: 24px; }
+  .lane .av .lv { font-size: 11px; line-height: 15px; }
+}
+/* Rotas bem altas (sem o painel de baixo): itens de cada jogador numa segunda linha, embaixo do nome */
+@container lanesh (min-height: 480px) {
+  .lane .pl { flex-wrap: wrap; row-gap: 6px; align-content: center; }
+  .lane .pl .items.wide-only { display: flex; order: 9; flex-basis: 100%; padding-left: 58px; }
+  .lane .pl.r .items.wide-only { padding-left: 0; padding-right: 58px; justify-content: flex-end; }
+  .lane .items .ii.i20 { width: 28px; height: 28px; border-radius: 6px; }
+}
+.sitc .foot { margin-top: auto; }
+.skills.wide { width: 100%; table-layout: fixed; }
+.skills.wide td { width: auto; height: 17px; font-size: 9.5px; }
+.skills.wide td.k { width: 14px; }
+
+/* Seleção: times, sugestões e build ocupam a coluna inteira */
+.teams { container: teams / size; min-height: 0; }
+.teams .tsec { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
+.teams .tsec > .slot { flex: 1 1 0; max-height: 66px; min-height: 36px; }
+@container teams (min-height: 620px) {
+  .teams .slot .ci.c32, .teams .slot .phc { width: 40px; height: 40px; }
+  .teams .slot .nm { font-size: 13.5px; }
+  .teams .slot .sub { font-size: 11.5px; }
+}
+.sug-list > .sug { flex: 1 1 0; max-height: 66px; min-height: 44px; }
+.build .scroll { display: flex; flex-direction: column; }
+.build .kv { flex: 1 0 auto; align-content: space-evenly; max-height: calc(var(--r, 7) * 52px + 10px); }
+.bc-sk { flex: none; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); }
+.bc-sk > .h3:first-child { margin-top: 0; }
+
+/* Perfil: maestrias em linhas de 4 até o fim da coluna; partidas dividem a sobra */
+.masts { flex-wrap: wrap; row-gap: 8px; }
+.mast { flex: 0 0 calc(25% - 4.5px); }
+.home-grid .fill > .masts { flex: 1 1 auto; align-content: space-evenly; }
+.mlist > .mrow { flex: 1 1 auto; max-height: 60px; }
+
+/* Detalhe do campeão: as três colunas descem até o fim do cartão */
+.cd-wrap { display: flex; flex-direction: column; }
+.cd-wrap > .cd-grid { flex: 1 0 auto; }
+/* Partida: ameaças do time inimigo (só as linhas que cabem; as demais ficam em linhas de altura zero) */
+.thr-h { margin: 8px 0 2px; }
+.thr-list { flex: 1 1 0; min-height: 0; display: grid; grid-template-rows: repeat(auto-fill, 32px); grid-auto-rows: 0; overflow: hidden; }
+.thr { display: flex; gap: 8px; align-items: center; min-width: 0; overflow: hidden; border-radius: 7px; padding: 0 4px; }
+.thr:hover { background: var(--s2); }
+.thr .an { font-size: 12.5px; font-weight: 600; }
+.thr .an .faint { font-weight: 500; font-size: 11px; }
+.thr .kd { font-size: 11.5px; color: var(--text2); width: 50px; text-align: right; flex: none; }
+.thr.dead img { filter: grayscale(1) brightness(.5); }
+.dt { font-size: 10.5px; font-weight: 600; border-radius: 5px; padding: 1px 6px; flex: none; }
+.dt.phys { color: var(--phys); background: color-mix(in srgb, var(--phys) 14%, transparent); }
+.dt.mag { color: var(--magic); background: color-mix(in srgb, var(--magic) 14%, transparent); }
+.dt.mix { color: var(--text2); background: var(--s3); }
+/* Arena: adversários dividem a altura do cartão */
+.foes { height: 100%; grid-auto-rows: minmax(36px, 1fr); }
+.foes > .foe { max-height: 64px; align-self: center; height: 100%; }
+.rpage { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; margin: 0 -6px; border-radius: 8px; }
+.rpage:hover { background: var(--s3); }
+.teams.fit { container-type: normal; flex: none; }
+.teams.fit .tsec > .slot { flex: none; }
+.aug-side { overflow: hidden; }
