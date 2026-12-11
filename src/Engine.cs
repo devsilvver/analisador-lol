@@ -519,10 +519,11 @@ public sealed class Engine : IDisposable
             if (allyPuuids != null && (allyPuuids.Count < 2 || !members.All(m => allyPuuids.Contains(m.Puuid)))) continue;
             if (liveChamps != null && !members.All(m => liveChamps.Contains(m.Champ))) continue;
 
-            if (members.Any(m => m.Party > 0))
+            var groups = members.Where(m => m.Party > 0).GroupBy(m => m.Party).Where(g => g.Count() >= 2).ToList();
+            if (groups.Count > 0)
             {
                 int n = 0;
-                foreach (var g in members.Where(m => m.Party > 0).GroupBy(m => m.Party).Where(g => g.Count() >= 2))
+                foreach (var g in groups)
                 {
                     n++;
                     foreach (var m in g)
@@ -533,6 +534,8 @@ public sealed class Engine : IDisposable
                     }
                 }
             }
+            // Cliente diz que todos estão sozinhos (ou não informa): confere pelo histórico, porque o cliente
+            // pode esconder o grupo. Antes, "todos sozinhos" era aceito como certo e o histórico nem era olhado.
             else if (members.Count(m => m.Puuid != "") >= 2)
                 toGuess.Add(members.Where(m => m.Puuid != "").Select(m => (m.Puuid, m.Champ)).ToList());
         }
