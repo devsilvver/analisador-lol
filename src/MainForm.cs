@@ -245,6 +245,9 @@ public sealed class MainForm : Form
             case "matchDetail": return await engine.MatchDetailAsync(p?["gameId"]?.GetValue<long>() ?? 0, p?["demo"]);
             case "modeList": return await meta.GetModeListAsync(Str("mode") ?? Mode.Aram, s.Region);
             case "setPosition": engine.SetManualPosition(Str("position")); return true;
+            // Cópia de testes: testa o Ctrl+X sem teclado (esconde, espera e reabre)
+            case "demoCtrlX" when Program.Demo:
+                HideToTray(); await Task.Delay(4000); ToggleOverlay(); return true;
             case "setOpponent": { var cell = Int("cellId"); engine.SetManualOpponent(cell >= 0 ? cell : null); return true; }
             case "setSettings":
             {
@@ -354,7 +357,6 @@ public sealed class MainForm : Form
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
-    // Estado real da janela (o do WinForms pode ficar para trás quando ela é mostrada sem ativar)
     bool IsShowing() => IsHandleCreated && IsWindowVisible(Handle) && !IsIconic(Handle);
     bool Minimized => IsHandleCreated ? IsIconic(Handle) : WindowState == FormWindowState.Minimized;
     bool InGame => gameWindow != IntPtr.Zero && IsWindow(gameWindow);
@@ -408,7 +410,7 @@ public sealed class MainForm : Form
     {
         overlayShown = false;
         TopMost = false;
-        if (!Minimized) ShowWindow(Handle, 6 /* SW_MINIMIZE */);
+        if (!Minimized) ShowWindow(Handle, 6 /* SW_MINIMIZE */); // estado real da janela (pode ter sido mostrada sem ativar)
         Hide();
     }
 
@@ -468,16 +470,18 @@ public sealed class MainForm : Form
     {
         new Thread(() =>
         {
-            int misses = 0;
+            int misses = 0, beats = 0;
             while (!IsDisposed)
             {
                 Thread.Sleep(15000);
+                if (++beats % 4 == 0) Life.Beat(); // sinal de vida a cada minuto (para saber quando o app sumiu)
                 var pong = new ManualResetEventSlim(); // sem "using": a tela pode responder depois
                 try { BeginInvoke(() => pong.Set()); } catch { return; }
                 // Duas falhas seguidas (≈1 min parado) = travado. Uma só pode ser o PC voltando da suspensão.
                 misses = pong.Wait(30000) ? 0 : misses + 1;
                 if (misses < 2) continue;
                 Log.Write("A tela do app travou: reabrindo sozinho.");
+                Life.End("tela travada, reaberto");
                 Program.Relaunch("tela travada");
                 try { Process.GetCurrentProcess().Kill(); } catch { }
             }
@@ -567,6 +571,8 @@ public sealed class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        Log.Write($"Janela principal fechada ({e.CloseReason}{(exiting ? ", Sair" : "")}).");
+        if (e.CloseReason == CloseReason.WindowsShutDown) Life.End("Windows desligando ou reiniciando"); // o Windows encerra o processo logo depois
         tray.Visible = false;
         tray.Dispose();
         keyboard.Dispose();

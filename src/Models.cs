@@ -299,6 +299,8 @@ public class TeamObjectives
 public class GameView
 {
     public double GameTime { get; set; }
+    /// <summary>A partida não disse quem é você: o time foi deduzido (pode estar trocado nesta leitura).</summary>
+    public bool MeGuessed { get; set; }
     public string GameMode { get; set; } = "";
     public string? MyPosition { get; set; }
     public PlayerView? Me { get; set; }

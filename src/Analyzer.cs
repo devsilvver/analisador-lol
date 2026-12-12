@@ -600,6 +600,7 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
     // =================================================================== PARTIDA EM ANDAMENTO
 
     static bool arenaFieldsLogged;
+    string lastMeId = ""; // você, da última leitura que informou (para não trocar os times se uma leitura vier sem isso)
 
     int ChampionFromLive(JsonNode p)
     {
@@ -664,7 +665,14 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
             pv.Index = players.Count;
             players.Add(pv);
         }
-        var meP = players.FirstOrDefault(p => p.IsMe) ?? players.FirstOrDefault();
+        var meP = players.FirstOrDefault(p => p.IsMe);
+        if (meP != null) lastMeId = meP.RiotId;
+        else
+        {
+            // Leitura sem "quem é você": usa o da leitura anterior; sem isso, chuta o primeiro e avisa que é chute
+            meP = lastMeId != "" ? players.FirstOrDefault(p => p.RiotId == lastMeId) : null;
+            if (meP == null) { meP = players.FirstOrDefault(); view.MeGuessed = true; }
+        }
         if (meP == null) return view;
         meP.IsMe = true;
         view.Me = meP;

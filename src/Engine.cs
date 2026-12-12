@@ -293,7 +293,7 @@ public sealed class Engine : IDisposable
                     var liveMode = Mode.FromGameMode(data["gameData"]?["gameMode"]?.GetValue<string>());
                     var gameMode = currentMode == Mode.Mayhem && liveMode == Mode.Aram ? Mode.Mayhem : liveMode != Mode.Classic ? liveMode : currentMode;
                     state.Mode = gameMode; state.ModeName = Mode.Name(gameMode);
-                    lastGame = await analyzer.GameAsync(new GameInput
+                    var game = await analyzer.GameAsync(new GameInput
                     {
                         Data = data, KnownPositions = knownPositions, ShopBuild = shopBuild, ShopItems = shopItems, Mode = gameMode, ArenaTeamSize = arenaTeamSize,
                         ArenaTeam = gameMode == Mode.Arena && connected ? await ArenaTeamWithNames() : arenaTeam,
@@ -303,7 +303,7 @@ public sealed class Engine : IDisposable
                     });
                     if (connected)
                     {
-                        var players = lastGame.Allies.Concat(lastGame.Enemies).ToList();
+                        var players = game.Allies.Concat(game.Enemies).ToList();
                         await RefreshParties(null, players.Select(p => p.ChampionId).Where(id => id > 0).ToHashSet());
                         // Arena: campeões podem repetir, então o grupo é casado pelo jogador (puuid), não pelo campeão
                         var byIndex = gameMode == Mode.Arena && arenaOrder.Count == players.Count;
@@ -312,21 +312,22 @@ public sealed class Engine : IDisposable
                                 ? exactByPuuid.GetValueOrDefault(arenaOrder[p.Index].Puuid) ?? guessedByPuuid.GetValueOrDefault(arenaOrder[p.Index].Puuid)
                                 : exactByChampion.GetValueOrDefault(p.ChampionId) ?? guessedByChampion.GetValueOrDefault(p.ChampionId);
                         // Arena sem o time da seleção: quem está em grupo pré-formado com você está no seu time
-                        if (gameMode == Mode.Arena && !lastGame.ArenaTeamKnown && lastGame.Me?.Party is { Exact: true } myParty)
+                        if (gameMode == Mode.Arena && !game.ArenaTeamKnown && game.Me?.Party is { Exact: true } myParty)
                         {
-                            var mates = lastGame.Enemies.Where(p => p.Party is { Exact: true } pp && pp.Group == myParty.Group).ToList();
+                            var mates = game.Enemies.Where(p => p.Party is { Exact: true } pp && pp.Group == myParty.Group).ToList();
                             if (mates.Count > 0)
                             {
-                                lastGame.Allies.AddRange(mates);
-                                lastGame.Enemies.RemoveAll(mates.Contains);
-                                lastGame.ArenaTeamKnown = true;
-                                lastGame.AllyGold = lastGame.Allies.Sum(p => p.ItemGold);
-                                lastGame.EnemyGold = lastGame.Enemies.Sum(p => p.ItemGold);
-                                lastGame.AllyObjectives.Kills = lastGame.Allies.Sum(p => p.Kills);
-                                lastGame.EnemyObjectives.Kills = lastGame.Enemies.Sum(p => p.Kills);
+                                game.Allies.AddRange(mates);
+                                game.Enemies.RemoveAll(mates.Contains);
+                                game.ArenaTeamKnown = true;
+                                game.AllyGold = game.Allies.Sum(p => p.ItemGold);
+                                game.EnemyGold = game.Enemies.Sum(p => p.ItemGold);
+                                game.AllyObjectives.Kills = game.Allies.Sum(p => p.Kills);
+                                game.EnemyObjectives.Kills = game.Enemies.Sum(p => p.Kills);
                             }
                         }
                     }
+                    lastGame = game;
                 }
                 else if (!connected) lastGame = null;
             }

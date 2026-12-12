@@ -45,8 +45,10 @@ static class Program
 
         if (restarted) Log.Write("App reaberto sozinho na bandeja.");
         if (JustUpdated) Log.Write("App reaberto pelo instalador depois da atualização automática.");
+        Life.Start(args);
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
+        Life.End("fechado normalmente");
         GC.KeepAlive(mutex);
     }
 
@@ -74,4 +76,64 @@ static class Program
         }
         catch (Exception ex) { Log.Write("Falha ao reabrir: " + ex.Message); }
     }
+}
+
+/// <summary>
+/// Registra abertura e fechamento do app. Se a execução anterior sumiu sem fechar (morta por outro programa,
+/// queda de energia...), o registro diz quando foi o último sinal de vida. Custa uma gravação minúscula por minuto.
+/// </summary>
+static class Life
+{
+    static readonly string File_ = Path.Combine(Paths.Local, Program.Demo ? "em-execucao-demo.txt" : "em-execucao.txt");
+    static string opened = "";
+
+    public static void Start(string[] args)
+    {
+        try
+        {
+            if (File.Exists(File_))
+            {
+                var old = File.ReadAllText(File_).Split('|');
+                if (old.Length >= 3)
+                    Log.Write($"A execução anterior (pid {old[0]}, aberta {old[1]}) terminou sem fechar normalmente; último sinal de vida {old[2]}. " +
+                              "Costuma ser outro programa encerrando o app (ex.: um processo pai que fechou).");
+            }
+            string parent = "?";
+            try { parent = ParentName(); } catch { }
+            var ver = typeof(Life).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "?";
+            Log.Write($"{(Program.Demo ? "Cópia de demonstração aberta" : "App aberto")}: versão {ver}, pid {Environment.ProcessId}, aberto por {parent}{(args.Length > 0 ? ", " + string.Join(" ", args) : "")}.");
+            opened = DateTime.Now.ToString("dd/MM HH:mm:ss");
+            Beat();
+        }
+        catch { }
+    }
+
+    /// <summary>Atualiza o "último sinal de vida" (chamado pelo vigia da tela, a cada minuto).</summary>
+    public static void Beat()
+    {
+        try { File.WriteAllText(File_, $"{Environment.ProcessId}|{opened}|{DateTime.Now:dd/MM HH:mm:ss}"); } catch { }
+    }
+
+    static int ended;
+    public static void End(string reason)
+    {
+        if (Interlocked.Exchange(ref ended, 1) == 1) return; // só o primeiro motivo vale
+        try { File.Delete(File_); } catch { }
+        Log.Write($"App fechado: {reason}.");
+    }
+
+    static string ParentName()
+    {
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        var pbi = new PBI();
+        if (NtQueryInformationProcess(me.Handle, 0, ref pbi, System.Runtime.InteropServices.Marshal.SizeOf(pbi), out _) != 0) return "?";
+        try { using var p = System.Diagnostics.Process.GetProcessById((int)pbi.Parent); return p.ProcessName; }
+        catch { return "processo já fechado"; }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct PBI { public IntPtr R1, Peb, R2a, R2b, UniqueId, Parent; }
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr h, int cls, ref PBI info, int len, out int ret);
 }
