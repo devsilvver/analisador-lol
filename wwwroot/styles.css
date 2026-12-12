@@ -47,6 +47,10 @@ nav button svg { width: 19px; height: 19px; }
 nav button:hover { color: var(--text); background: var(--s1); }
 nav button.active { color: var(--accent2); background: var(--accent-bg); }
 .status { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; color: var(--muted); text-align: center; line-height: 1.25; padding: 0 4px; }
+.upd { margin-top: 8px; width: 54px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 6px; border: 0; border-radius: 10px; background: var(--accent-bg); color: var(--accent2); font-size: 10px; font-weight: 600; line-height: 1.2; }
+.upd svg { width: 18px; height: 18px; }
+.upd:hover:not(:disabled) { background: var(--accent-line); color: var(--text); }
+.upd:disabled { color: var(--muted); background: var(--s1); cursor: default; }
 .status .ph { color: var(--text2); font-weight: 600; }
 .status .md { color: var(--accent); }
 .status kbd { margin-top: 3px; font: 600 10px "Segoe UI", sans-serif; color: var(--text2); background: var(--s2); border-radius: 5px; padding: 1px 5px; }

@@ -70,6 +70,7 @@ window.chrome.webview.addEventListener('message', (e) => {
     return;
   }
   if (m.event === 'toast') { toast(m.text); return; }
+  if (m.event === 'update') { renderUpdate(m.data); return; }
   const p = pending.get(m.id);
   if (!p) return;
   pending.delete(m.id);
@@ -281,6 +282,8 @@ async function init() {
   S.settings = r.settings;
   S.patch = r.patch;
   S.version = r.version;
+  renderUpdate(r.update);
+  if (r.updated) toast(`Atualizado para a versão ${r.updated}.`);
   S.state = r.state;
   renderStatus();
   autoTab();
@@ -316,6 +319,18 @@ function renderStatus() {
   const el = $('#status');
   if (el._last !== html) { el.innerHTML = html; el._last = html; }
 }
+
+/** Versão nova (só no app instalado): botão no pé da barra lateral; um clique baixa, instala e reabre. */
+function renderUpdate(u) {
+  const b = $('#upd');
+  b.hidden = !u;
+  if (!u) return;
+  const busy = u.requested && u.status !== 'Falhou';
+  b.disabled = busy;
+  b.title = busy ? `Versão ${u.version}: ${u.status || 'preparando'}` : `Nova versão ${u.version} disponível. Clique para atualizar: leva menos de um minuto e o programa reabre sozinho.`;
+  b.innerHTML = `<svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>${esc(busy ? (u.status || 'Preparando') : u.status === 'Falhou' ? 'Tentar de novo' : 'Atualizar')}</span>`;
+}
+$('#upd').addEventListener('click', async () => { try { toast(await call('update')); } catch (e) { toast(e.message); } });
 
 function renderPage() {
   const main = $('#main');

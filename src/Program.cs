@@ -10,6 +10,8 @@ static class Program
     public static readonly string ShowEventName = "AnalisadorLoL_mostrar" + Suffix;
     /// <summary>Iniciado pelo Windows ou reiniciado sozinho: começa escondido na bandeja.</summary>
     public static bool StartHidden { get; private set; }
+    /// <summary>Reaberto pelo instalador depois de uma atualização automática.</summary>
+    public static bool JustUpdated { get; private set; }
     static readonly DateTime Started = DateTime.Now;
     static int relaunching;
 
@@ -18,11 +20,12 @@ static class Program
     {
         StartHidden = args.Contains("--bandeja");
         var restarted = args.Contains("--reiniciado");
+        JustUpdated = args.Contains("--atualizado");
 
-        var mutex = new Mutex(false, "AnalisadorLoL_instancia_unica" + Suffix);
+        var mutex = instanceLock = new Mutex(false, "AnalisadorLoL_instancia_unica" + Suffix);
         bool owned;
         // Reinício automático: espera a cópia antiga terminar de fechar.
-        try { owned = mutex.WaitOne(restarted ? 15000 : 0); }
+        try { owned = mutex.WaitOne(restarted || JustUpdated ? 15000 : 0); }
         catch (AbandonedMutexException) { owned = true; }
         if (!owned)
         {
@@ -41,9 +44,21 @@ static class Program
         };
 
         if (restarted) Log.Write("App reaberto sozinho na bandeja.");
+        if (JustUpdated) Log.Write("App reaberto pelo instalador depois da atualização automática.");
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
         GC.KeepAlive(mutex);
+    }
+
+    static Mutex? instanceLock;
+
+    /// <summary>Solta a trava de instância única antes de fechar para atualizar (o instalador confere essa trava).</summary>
+    public static void ReleaseInstanceLock()
+    {
+        var m = Interlocked.Exchange(ref instanceLock, null);
+        if (m == null) return;
+        try { m.ReleaseMutex(); } catch { }
+        m.Dispose();
     }
 
     /// <summary>Abre uma cópia nova escondida na bandeja (a atual está para fechar).</summary>

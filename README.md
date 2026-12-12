@@ -56,6 +56,11 @@ Criado por **Guilherme Silvestrini** ([@devsilvver](https://github.com/devsilvve
 3. O Windows pode avisar "O Windows protegeu o computador", porque o instalador não tem assinatura digital paga:
    clique em **Mais informações → Executar assim mesmo**.
 
+**Atualizações:** o programa instalado confere sozinho, ao abrir e a cada 6 horas, se saiu versão nova aqui no GitHub.
+Quando sai, aparece um aviso do Windows e o botão **Atualizar** no pé da barra lateral: um clique baixa o instalador oficial
+(conferindo tamanho e SHA-256), instala em silêncio e reabre o programa já atualizado. Nunca durante fila, seleção ou partida:
+se clicar no meio do jogo, ele espera a partida acabar.
+
 Requisitos: Windows 10/11 64 bits e o Microsoft Edge WebView2 (já presente no Windows atualizado; o instalador avisa se faltar).
 
 ## Como funciona (e por que é seguro)
@@ -98,6 +103,7 @@ src/Situational.cs      itens situacionais e tipo de dano dos times
 src/MetaService.cs      Data Dragon, CommunityDragon e op.gg com cache em disco
 src/Modes.cs            modos de jogo (ranqueada, ARAM, Arena, URF, Nexus Blitz)
 src/LeagueClient.cs     API do cliente (LCU) e API da partida ao vivo
+src/Updater.cs          atualização automática pelas releases do GitHub
 wwwroot/                interface (embutida no executável)
 instalador/             script do instalador (Inno Setup)
 ```

@@ -22,6 +22,9 @@ public sealed class MainForm : Form
     readonly NotifyIcon tray;
     readonly Task staticLoad;
     readonly KeyboardWatcher keyboard;
+    readonly Updater updater;
+    readonly ToolStripMenuItem updateItem = new() { Visible = false };
+    bool balloonIsUpdate;
     CoreWebView2Environment? env;
     bool suspended, exiting, overlayShown, trayHintShown;
     IntPtr gameWindow;
@@ -50,16 +53,28 @@ public sealed class MainForm : Form
         // Ícone sempre presente na bandeja
         var menu = new ContextMenuStrip();
         menu.Items.Add("Abrir o Analisador", null, (_, _) => RestoreFromTray());
+        updateItem.Click += (_, _) => RequestUpdate();
+        menu.Items.Add(updateItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Sair", null, (_, _) => ExitApp());
         tray = new NotifyIcon { Icon = Icon ?? SystemIcons.Application, Text = "Analisador LoL", ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleFromTray(); };
+        tray.BalloonTipClicked += (_, _) => { if (balloonIsUpdate) RequestUpdate(); };
+        tray.BalloonTipClosed += (_, _) => balloonIsUpdate = false;
+
+        // Atualização automática (só no app instalado; a versão pessoal e a cópia solta nunca se trocam)
+        updater = new Updater(() => engine.Phase);
+        updater.WindowShown = () => { try { return (bool)Invoke(IsShowing); } catch { return true; } };
+        updater.Changed += () => BeginInvokeSafe(OnUpdateChanged);
+        updater.Found += ver => BeginInvokeSafe(() => AnnounceUpdate(ver));
+        updater.Installing += () => BeginInvokeSafe(ExitApp);
 
         keyboard = new KeyboardWatcher(() => BeginInvokeSafe(ToggleOverlay));
 
         engine.StateChanged += json => Post($$"""{"event":"state","data":{{json}}}""");
         engine.Notified += text => Post($$"""{"event":"toast","text":{{JsonSerializer.Serialize(text)}}}""");
         engine.PhaseChanged += phase => BeginInvokeSafe(() => OnPhase(phase));
+        engine.PhaseChanged += _ => updater.OnPhase();
         ApplyPriority();
         ApplyStartup();
         Load += async (_, _) => await InitWebView();
@@ -204,6 +219,7 @@ public sealed class MainForm : Form
                     @static = meta.ToDto(), settings = s, patch = meta.Patch,
                     state = engine.LastJson.Length > 0 ? JsonNode.Parse(engine.LastJson) : null,
                     version = Application.ProductVersion.Split('+')[0],
+                    update = updater.ToDto(), updated = Program.JustUpdated ? Updater.Current : null,
                 };
             case "tierList":
                 return await meta.GetTierListAsync(s.Region, s.Tier);
@@ -242,6 +258,7 @@ public sealed class MainForm : Form
             case "clearCache": meta.ClearMetaCache(); engine.Wake(); return true;
             case "openExternal": OpenExternal(Str("url") ?? ""); return true;
             case "hide": HideToTray(); return true;
+            case "update": return updater.Request();
             default: throw new InvalidOperationException("Método desconhecido: " + method);
         }
     }
@@ -250,6 +267,27 @@ public sealed class MainForm : Form
     {
         if (!url.StartsWith("https://")) return;
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+    }
+
+    // ------------------------------------------------------------------ atualização
+
+    void RequestUpdate() => tray.ShowBalloonTip(4000, "Analisador LoL", updater.Request(), ToolTipIcon.Info);
+
+    void OnUpdateChanged()
+    {
+        var dto = updater.ToDto();
+        updateItem.Visible = dto != null && !updater.Requested;
+        if (updater.Available != null) updateItem.Text = $"Atualizar para a versão {updater.Available}";
+        Post($$"""{"event":"update","data":{{JsonSerializer.Serialize(dto, Json.Opts)}}}""");
+    }
+
+    /// <summary>Aviso do Windows (só fora de partida, uma vez por versão): um clique atualiza.</summary>
+    void AnnounceUpdate(string ver)
+    {
+        if (Program.Demo) { Log.Write($"(demo) aviso da bandeja: versão {ver} disponível."); return; } // não aparece na tela de quem está usando o PC
+        balloonIsUpdate = true;
+        tray.ShowBalloonTip(15000, $"Nova versão do Analisador LoL: {ver}",
+            "Clique aqui para atualizar. Leva menos de um minuto e o programa reabre sozinho.", ToolTipIcon.Info);
     }
 
     // ------------------------------------------------------------------ leveza
@@ -532,6 +570,7 @@ public sealed class MainForm : Form
         tray.Visible = false;
         tray.Dispose();
         keyboard.Dispose();
+        updater.Dispose();
         if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
         engine.Dispose();
         meta.Dispose();

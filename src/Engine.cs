@@ -27,6 +27,8 @@ public sealed class Engine : IDisposable
     /// <summary>Avisos curtos para a tela (ex.: "runas importadas").</summary>
     public event Action<string>? Notified;
     public string LastJson { get; private set; } = "";
+    /// <summary>Fase atual do cliente (Lobby, ChampSelect, InProgress…), para o atualizador saber se é hora.</summary>
+    public string Phase { get; private set; } = "Desconectado";
 
     string lastPhase = "";
     string currentMode = Mode.Classic;
@@ -183,8 +185,16 @@ public sealed class Engine : IDisposable
         var s = Settings;
         var state = new AppState { Patch = meta.Patch };
 
+        if (DemoMode == "ocioso")
+        {
+            // Cópia de testes fora de partida (testar o atualizador), sem tocar no cliente real
+            state.Client = new ClientInfo { Connected = true, Phase = Phase = "Lobby", Summoner = "Demonstração" };
+            Publish(state);
+            return 3000;
+        }
         if (DemoMode.EndsWith("selecao"))
         {
+            Phase = "ChampSelect";
             var dm = Demo.ModeOf(DemoMode);
             state.Mode = dm; state.ModeName = Mode.Name(dm);
             state.Client = new ClientInfo { Connected = true, Phase = "ChampSelect", Summoner = "Demonstração" };
@@ -196,6 +206,7 @@ public sealed class Engine : IDisposable
         }
         if (DemoMode.EndsWith("partida"))
         {
+            Phase = "InProgress";
             var dm = Demo.ModeOf(DemoMode);
             state.Mode = dm; state.ModeName = Mode.Name(dm);
             state.Client = new ClientInfo { Connected = true, Phase = "InProgress", Summoner = "Demonstração", LiveGame = true };
@@ -222,7 +233,7 @@ public sealed class Engine : IDisposable
             summonerId = me?["summonerId"]?.GetValue<long>() ?? 0;
             summonerPuuid = me?["puuid"]?.GetValue<string>() ?? "";
         }
-        state.Client = new ClientInfo { Connected = connected, Phase = phase, Summoner = summonerName };
+        state.Client = new ClientInfo { Connected = connected, Phase = Phase = phase, Summoner = summonerName };
         state.Mode = currentMode;
         state.ModeName = Mode.Name(currentMode);
 
