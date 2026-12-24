@@ -13,7 +13,11 @@ public sealed class BuildAdvisor(MetaService meta)
     const int KVs = 250, KGen = 300; // jogos "imaginários" da suavização (contra o oponente / geral)
     const double Pop = 0.05;        // bônus de popularidade (raiz da parcela de escolha)
     const double MinVsShare = 0.04, MinGenShare = 0.03; // opções mais raras que isto ficam no fim (taxa alta por acaso)
-    const int MinVsGames = 40;      // menos jogos que isto contra o oponente: usa só a build geral
+    const int MinVsGames = 40;      // menos jogos que isto contra o oponente (em cada lista): usa só a build geral
+    const int MinVsOption = 20;     // opção com menos jogos que isto contra o oponente: vale só a taxa geral dela
+    // Bônus do time inimigo por necessidade atendida, com teto para nunca passar por cima do confronto de rota
+    const double TeamBoots = 0.035, TeamBootsMax = 0.05, TeamCore = 0.012, TeamCoreMax = 0.03, TeamLate = 0.045, TeamLateMax = 0.07;
+    const string Global = "global";
 
     static readonly HashSet<int> AntiHeal = [3165, 3916, 3033, 3123, 6609, 3075, 3076, 3011];
     static readonly HashSet<int> VsTankItems = [3036, 3071, 3153, 3135, 6653, 3302, 6694, 3035, 4010];
@@ -26,8 +30,23 @@ public sealed class BuildAdvisor(MetaService meta)
         var general = await meta.GetBuildAsync(championId, position, region, tier);
         if (general == null) return null;
         var useOpp = opponentId > 0 && opponentId != championId && opponentChance >= 0.5;
-        var vs = useOpp ? await meta.GetMatchupBuildAsync(championId, position, opponentId, region, tier) : null;
+        // Numa região só, o confronto direto tem poucos jogos: lê também o mundo todo e, em cada lista, fica com a maior amostra
+        var world = useOpp ? meta.GetMatchupBuildAsync(championId, position, opponentId, Global, tier) : null;
+        var local = useOpp && region != Global ? meta.GetMatchupBuildAsync(championId, position, opponentId, region, tier) : null;
+        var vs = Larger(world == null ? null : await world, local == null ? null : await local);
         return Combine(general, vs, useOpp ? opponentId : 0, opponentChance, enemies);
+    }
+
+    /// <summary>Junta duas amostras do mesmo confronto: em cada lista, a que tem mais jogos (nunca soma: a mundial já inclui a região).</summary>
+    static ChampionBuild? Larger(ChampionBuild? a, ChampionBuild? b)
+    {
+        if (a == null || b == null) return a ?? b;
+        static T[] Pick<T>(T[] x, T[] y, Func<T, int> play) => y.Sum(play) > x.Sum(play) ? y : x;
+        return a with
+        {
+            Runes = Pick(a.Runes, b.Runes, r => r.Play), Starters = Pick(a.Starters, b.Starters, s => s.Play),
+            Core = Pick(a.Core, b.Core, s => s.Play), Boots = Pick(a.Boots, b.Boots, s => s.Play), Late = Pick(a.Late, b.Late, s => s.Play),
+        };
     }
 
     /// <summary>Oponente de rota da seleção e a chance de ser ele (1 = certo ou escolhido por você).</summary>
@@ -54,15 +73,11 @@ public sealed class BuildAdvisor(MetaService meta)
         var need = new Need(known.Count >= 3 && t.PhysicalPct >= 65, known.Count >= 3 && t.MagicPct >= 60,
             t.Healers.Count >= 2, t.Tanks.Count >= 2, t.HardCc.Count >= 3, t, known.Count);
 
-        var vsGames = vs == null ? 0 : Math.Max(vs.Starters.Sum(s => s.Play), vs.Runes.Sum(r => r.Play));
-        var useVs = vs != null && vsGames >= MinVsGames;
-        var v = useVs ? vs : null;
-
         var notes = new List<string>();
 
         // Runas: confronto + geral; contra muito controle, fragmento de tenacidade no lugar do de vida
-        var runes = Rank(general.Runes, v?.Runes, r => $"{r.PrimaryStyle}:{string.Join(",", r.Primary)}|{r.SubStyle}:{string.Join(",", r.Secondary)}|{string.Join(",", r.Shards)}",
-            r => (r.Play, r.WinRate), _ => 0, out _);
+        var runes = Rank(general.Runes, vs?.Runes, r => $"{r.PrimaryStyle}:{string.Join(",", r.Primary)}|{r.SubStyle}:{string.Join(",", r.Secondary)}|{string.Join(",", r.Shards)}",
+            r => (r.Play, r.WinRate), _ => 0, out _, out var runesVs);
         if (need.Cc)
         {
             var changed = false;
@@ -76,13 +91,13 @@ public sealed class BuildAdvisor(MetaService meta)
             if (changed) notes.Add($"tenacidade contra {Names(need.T.HardCc)}");
         }
 
-        var boots = Rank(general.Boots, v?.Boots, s => s.Ids.FirstOrDefault().ToString(), s => (s.Play, s.WinRate),
-            s => 0.025 * ItemPoints(s.Ids.FirstOrDefault(), need, boots: true), out var bootsWhy);
-        var core = Rank(general.Core, v?.Core, s => string.Join(",", s.Ids), s => (s.Play, s.WinRate),
-            s => 0.006 * s.Ids.Sum(id => ItemPoints(id, need)), out var coreWhy);
-        var late = Rank(general.Late, v?.Late, s => s.Ids.FirstOrDefault().ToString(), s => (s.Play, s.WinRate),
-            s => 0.03 * ItemPoints(s.Ids.FirstOrDefault(), need), out var lateWhy);
-        var starters = Rank(general.Starters, v?.Starters, s => string.Join(",", s.Ids), s => (s.Play, s.WinRate), _ => 0, out _);
+        var boots = Rank(general.Boots, vs?.Boots, s => s.Ids.FirstOrDefault().ToString(), s => (s.Play, s.WinRate),
+            s => Math.Min(TeamBootsMax, TeamBoots * ItemPoints(s.Ids.FirstOrDefault(), need, boots: true)), out var bootsWhy, out _);
+        var core = Rank(general.Core, vs?.Core, s => string.Join(",", s.Ids), s => (s.Play, s.WinRate),
+            s => Math.Min(TeamCoreMax, TeamCore * s.Ids.Sum(id => ItemPoints(id, need))), out var coreWhy, out var coreVs);
+        var late = Rank(general.Late, vs?.Late, s => s.Ids.FirstOrDefault().ToString(), s => (s.Play, s.WinRate),
+            s => Math.Min(TeamLateMax, TeamLate * ItemPoints(s.Ids.FirstOrDefault(), need)), out var lateWhy, out _);
+        var starters = Rank(general.Starters, vs?.Starters, s => string.Join(",", s.Ids), s => (s.Play, s.WinRate), _ => 0, out _, out _);
 
         // Só conta como ajuste ao time quando o bônus do time mudou a 1ª opção
         if (bootsWhy && boots.FirstOrDefault()?.Ids.FirstOrDefault() is int bootId && bootId > 0)
@@ -95,7 +110,10 @@ public sealed class BuildAdvisor(MetaService meta)
             notes.Add($"{ItemName(lateId)}: {NeedText(lateId, need)}");
 
         var parts = new List<string>();
-        if (oppId > 0 && useVs) parts.Add($"Contra {ChampName(oppId)}{(chance < 0.95 ? " (provável)" : "")} {PosText(general.Position)}");
+        var opp = $"ontra {ChampName(oppId)}{(chance < 0.95 ? " (provável)" : "")} {PosText(general.Position)}";
+        if (oppId > 0 && runesVs && coreVs) parts.Add("C" + opp);
+        else if (oppId > 0 && runesVs) parts.Add($"Runas c{opp}, itens da build geral");
+        else if (oppId > 0 && coreVs) parts.Add($"Itens c{opp}, runas da build geral");
         else if (oppId > 0) parts.Add($"Poucos jogos contra {ChampName(oppId)}: build geral");
         if (notes.Count > 0) parts.Add(parts.Count == 0 ? "Ajustada ao time: " + string.Join(", ", notes.Take(2)) : string.Join(", ", notes.Take(2)));
 
@@ -103,7 +121,7 @@ public sealed class BuildAdvisor(MetaService meta)
         {
             Runes = runes.ToArray(), Boots = boots.ToArray(), Core = core.ToArray(), Late = late.ToArray(), Starters = starters.ToArray(),
             Reason = parts.Count > 0 ? string.Join(" · ", parts) : null,
-            VsChampionId = useVs ? oppId : 0,
+            VsChampionId = runesVs ? oppId : 0, CoreVsChampionId = coreVs ? oppId : 0,
         };
     }
 
@@ -111,11 +129,15 @@ public sealed class BuildAdvisor(MetaService meta)
 
     /// <summary>
     /// Ordena as opções: vantagem suavizada no confronto (75%) + na build geral (25%), mais popularidade e o bônus do time.
+    /// Opção com poucos jogos contra o oponente (MinVsOption) entra só com a taxa geral dela.
+    /// <paramref name="usedVs"/>: a 1ª opção foi escolhida com jogos suficientes contra o oponente.
     /// <paramref name="teamChanged"/>: o bônus do time trocou a 1ª opção. A opção devolvida traz os números do confronto quando houver.
     /// </summary>
     static List<T> Rank<T>(IReadOnlyList<T> gen, IReadOnlyList<T>? vs, Func<T, string> key, Func<T, (int play, double wr)> st,
-        Func<T, double> team, out bool teamChanged) where T : class
+        Func<T, double> team, out bool teamChanged, out bool usedVs) where T : class
     {
+        // Amostra pequena contra o oponente (na lista toda ou em todas as opções): só a build geral
+        if (vs != null && (vs.Sum(x => st(x).play) < MinVsGames || !vs.Any(x => st(x).play >= MinVsOption))) vs = null;
         static (double avg, long total) Base(IReadOnlyList<T>? l, Func<T, (int play, double wr)> st)
         {
             long p = 0; double w = 0;
@@ -134,6 +156,8 @@ public sealed class BuildAdvisor(MetaService meta)
         {
             gMap.TryGetValue(k, out var g);
             vMap.TryGetValue(k, out var v);
+            if (v != null && st(v).play < MinVsOption) v = null;
+            if (g == null && v == null) return (item: (T?)null, score: 0.0, bonus: 0.0, common: false, vs: false);
             double gAdv = 0, gShare = 0, vShare = 0;
             if (g != null) { var (pl, wr) = st(g); gAdv = Smooth(wr, pl, gBase, KGen) - gBase; gShare = gTot > 0 ? (double)pl / gTot : 0; }
             double score;
@@ -147,15 +171,16 @@ public sealed class BuildAdvisor(MetaService meta)
             }
             else score = gAdv + Pop * Math.Sqrt(gShare);
             var item = v ?? g!;
-            return (item, score, bonus: team(item), common: vShare >= MinVsShare || gShare >= MinGenShare);
-        }).ToList();
+            return (item: (T?)item, score, bonus: team(item), common: vShare >= MinVsShare || gShare >= MinGenShare, vs: v != null);
+        }).Where(x => x.item != null).ToList();
         // Nenhuma opção comum (lista curta demais): todas concorrem
         if (!scored.Any(x => x.common)) scored = scored.Select(x => x with { common = true }).ToList();
 
-        var withTeam = scored.OrderByDescending(x => x.common).ThenByDescending(x => x.score + x.bonus).Select(x => x.item).ToList();
+        var withTeam = scored.OrderByDescending(x => x.common).ThenByDescending(x => x.score + x.bonus).ToList();
         var noTeam = scored.OrderByDescending(x => x.common).ThenByDescending(x => x.score).FirstOrDefault().item;
-        teamChanged = withTeam.Count > 0 && !ReferenceEquals(withTeam[0], noTeam);
-        return withTeam;
+        teamChanged = withTeam.Count > 0 && !ReferenceEquals(withTeam[0].item, noTeam);
+        usedVs = withTeam.Count > 0 && withTeam[0].vs;
+        return withTeam.Select(x => x.item!).ToList();
     }
 
     /// <summary>Quantas necessidades do time inimigo o item atende (armadura, resistência mágica, anticura, contra tanques, tenacidade).</summary>

@@ -248,6 +248,7 @@ public sealed class MainForm : Form
             // Cópia de testes: testa o Ctrl+X sem teclado (esconde, espera e reabre)
             case "demoCtrlX" when Program.Demo:
                 HideToTray(); await Task.Delay(4000); ToggleOverlay(); return true;
+            case "setGameOpponent": engine.SetGameOpponent(Math.Max(0, Int("championId"))); return true;
             case "setOpponent": { var cell = Int("cellId"); engine.SetManualOpponent(cell >= 0 ? cell : null); return true; }
             case "setSettings":
             {

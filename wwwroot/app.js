@@ -965,13 +965,16 @@ function buyCard(g, extra = '') {
   const next = g.nextItem ? S.items[g.nextItem] : null;
   const opp = g.laneOpponent;
   const shop = g.sameAsShop ? '<span class="tag good" title="Os mesmos itens do conjunto AL na loja do jogo">= loja</span>'
+    : g.opponentManual ? '<span class="tag" title="A loja do jogo só lê a build ao carregar a partida: procure estes itens pelo nome">fora da loja</span>'
     : g.build ? '<span class="tag" title="Nenhuma build do app foi enviada para a loja nesta partida">fora da loja</span>' : '';
   const aside = `${opp && g.myMatchup ? `vs ${esc(cname(opp.championId))} <b class="${wrCls(g.myMatchup.winRate)}">${pct(g.myMatchup.winRate)}</b>` : ''}${shop}`;
+  const foes = g.mode === 'classic' && g.build ? g.enemies.filter((e) => e.championId) : [];
+  const rivals = foes.length ? `<span class="lbl">Rival</span><div class="val rivals">${foes.map((e) => `<button class="opp-alt ${e.championId === opp?.championId ? 'on' : ''}" data-act="gopp" data-v="${e.championId}" title="${e.championId === opp?.championId ? `Build contra ${esc(cname(e.championId))}` : `Trocar a build para enfrentar ${esc(cname(e.championId))}`}">${champImg(e.championId, 'c22')}</button>`).join('')}${g.opponentManual ? '<button class="opp-alt txt" data-act="gopp" data-v="0" title="Voltar ao rival da sua rota e à build da loja">auto</button>' : ''}</div>` : '';
   const nsk = g.nextSkill ? `<div class="nsk"><b>${g.nextSkill}</b><span>habilidade</span></div>` : '';
   return `<div class="card buy">${sec('Próxima compra', aside)}
     ${next ? `<div class="next">${itemImg(g.nextItem, 'i52')}<div class="grow" style="min-width:0"><div class="nx">${esc(next.name)}</div><div class="cost"><span class="coin"></span>${num(next.gold)}</div></div>${nsk}</div>`
       : `<div class="next"><div class="grow ${g.build ? 'done-msg' : 'muted'}">${g.build ? 'Build principal completa' : 'Sem dados de build para este campeão/modo.'}</div>${nsk}</div>`}
-    ${g.corePath.length || g.lateOptions.length ? `<div class="kv">
+    ${rivals || g.corePath.length || g.lateOptions.length ? `<div class="kv">${rivals}
       ${g.corePath.length ? `<span class="lbl">Caminho</span><div class="val items">${g.corePath.map((s, i) => (i ? '<span class="arrow">›</span>' : '') + itemStep(s, 'i28')).join('')}${g.boots ? '<span class="arrow">+</span>' + itemStep(g.boots, 'i28') : ''}</div>` : ''}
       ${g.lateOptions.length ? `<span class="lbl">Opções</span><div class="val items">${g.lateOptions.map((s) => itemStep(s, 'i24')).join('')}</div>` : ''}
     </div>` : ''}${g.build?.reason ? `<div class="why" title="${esc(g.build.reason)}&#10;Build escolhida primeiro pelo confronto de rota, depois ajustada ao time inimigo">${esc(g.build.reason)}</div>` : ''}${extra}</div>`;
@@ -1221,6 +1224,7 @@ document.addEventListener('click', async (e) => {
   switch (act) {
     case 'pos': await call('setPosition', { position: v }); break;
     case 'opp': await call('setOpponent', { cellId: Number(v) }); break;
+    case 'gopp': await call('setGameOpponent', { championId: Number(v) }); break;
     case 'champ': openChamp(c, p, el.dataset.m); break;
     case 'match': toggleMatch(Number(el.dataset.g)); break;
     case 'preview': S.csPrev = c ? { c, mine: S.state?.champSelect?.myChampionId ?? 0 } : null; renderPage(); break;

@@ -168,6 +168,9 @@ public sealed class Engine : IDisposable
     int? manualOpponentCell;
     /// <summary>Você marca qual inimigo é o seu oponente de rota (null volta a deduzir).</summary>
     public void SetManualOpponent(int? cellId) { manualOpponentCell = cellId; Wake(); }
+    int manualGameOpponent;
+    /// <summary>Durante a partida: troca o oponente usado na build (id do campeão; 0 volta a deduzir pela rota).</summary>
+    public void SetGameOpponent(int championId) { manualGameOpponent = championId; Wake(); }
 
     async Task Loop()
     {
@@ -210,7 +213,7 @@ public sealed class Engine : IDisposable
             var dm = Demo.ModeOf(DemoMode);
             state.Mode = dm; state.ModeName = Mode.Name(dm);
             state.Client = new ClientInfo { Connected = true, Phase = "InProgress", Summoner = "Demonstração", LiveGame = true };
-            state.Game = await analyzer.GameAsync(new GameInput { Data = Demo.Game(dm), Mode = dm,
+            state.Game = await analyzer.GameAsync(new GameInput { Data = Demo.Game(dm), Mode = dm, ManualOpponent = manualGameOpponent,
                 ArenaTeam = dm == Mode.Arena ? [new ArenaMate("demo", "Aliado1", 254)] : [] });
             foreach (var p in state.Game.Allies.Concat(state.Game.Enemies)) p.Party = Demo.GameParties.GetValueOrDefault(p.ChampionId);
             Publish(state);
@@ -240,7 +243,7 @@ public sealed class Engine : IDisposable
         if (phase != lastPhase)
         {
             profileAt = DateTime.MinValue; // fim de partida etc.: perfil e histórico atualizados
-            if (phase == "ChampSelect") { manualPosition = null; manualOpponentCell = null; autoRunesKey = autoSetKey = autoSpellsKey = ""; spellTries = 0; knownPositions = []; ResetParties(); arenaOrder = []; arenaOrderGame = 0; }
+            if (phase == "ChampSelect") { manualPosition = null; manualOpponentCell = null; manualGameOpponent = 0; autoRunesKey = autoSetKey = autoSpellsKey = ""; spellTries = 0; knownPositions = []; ResetParties(); arenaOrder = []; arenaOrderGame = 0; }
             if (phase is "ChampSelect" or "GameStart" or "InProgress" or "Reconnect") await RefreshMode();
             else if (phase is "None" or "Lobby" or "Desconectado") currentMode = Mode.Classic;
             else lastEnemies = [];
@@ -295,7 +298,7 @@ public sealed class Engine : IDisposable
                     state.Mode = gameMode; state.ModeName = Mode.Name(gameMode);
                     var game = await analyzer.GameAsync(new GameInput
                     {
-                        Data = data, KnownPositions = knownPositions, ShopBuild = shopBuild, ShopItems = shopItems, Mode = gameMode, ArenaTeamSize = arenaTeamSize,
+                        Data = data, KnownPositions = knownPositions, ShopBuild = shopBuild, ShopItems = shopItems, ManualOpponent = manualGameOpponent, Mode = gameMode, ArenaTeamSize = arenaTeamSize,
                         ArenaTeam = gameMode == Mode.Arena && connected ? await ArenaTeamWithNames() : arenaTeam,
                         ArenaOrder = gameMode == Mode.Arena && connected ? await ArenaOrderAsync() : [],
                         RanksByRiotId = riotIdToPuuid.Where(kv => kv.Value != null && ranks.TryGetValue(kv.Value, out var r) && r != null)
@@ -338,6 +341,7 @@ public sealed class Engine : IDisposable
         else
         {
             lastGame = null;
+            manualGameOpponent = 0;
             state.Profile = connected ? await RefreshProfile() : profile;
             if (phase != "ReadyCheck") readyAccepted = false;
             else if (s.AutoAccept) await AutoAccept();
@@ -847,7 +851,7 @@ public sealed class Engine : IDisposable
         var lateIds = b.Late.Select(x => x.Ids[0]).Where(i => !coreIds.Contains(i) && !IsBoots(i) && meta.Items.TryGetValue(i, out var it) && it.Into.Length == 0).Distinct().Take(8).ToArray();
         int[] sitIds = [];
         if (b.Core.FirstOrDefault() is { } core)
-            blocks.Add(Block(b.VsChampionId > 0 ? $"Build contra {ChampName(b.VsChampionId)} ({Pct(core.WinRate)} vitórias)" : $"Build principal ({Pct(core.WinRate)} vitórias)", coreIds));
+            blocks.Add(Block(b.CoreVsChampionId > 0 ? $"Build contra {ChampName(b.CoreVsChampionId)} ({Pct(core.WinRate)} vitórias)" : $"Build principal ({Pct(core.WinRate)} vitórias)", coreIds));
         if (b.Prismatic.Length > 0) blocks.Add(Block("Itens prismáticos", b.Prismatic.Take(6).Select(x => x.Ids[0])));
         if (bootIds.Length > 0) blocks.Add(Block("Botas", bootIds));
         blocks.Add(Block("Opções finais", lateIds));

@@ -239,6 +239,9 @@ input[type=range] { accent-color: var(--accent); width: 120px; }
 /* Motivo da build: contra quem foi escolhida e o ajuste ao time inimigo */
 .why { font-size: 11px; color: var(--muted); margin: 2px 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .why::before { content: "◆ "; color: var(--accent); }
+.rivals .opp-alt { opacity: .55; }
+.rivals .opp-alt:hover, .rivals .opp-alt.on, .rivals .opp-alt.txt { opacity: 1; }
+.rivals .opp-alt.on { outline: 2px solid var(--accent); }
 .kv { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 7px 8px; align-items: center; padding-top: 6px; }
 .kv > .lbl { align-self: center; }
 .kv .val { display: flex; gap: 6px; align-items: center; min-width: 0; flex-wrap: wrap; }

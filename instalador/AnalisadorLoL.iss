@@ -3,7 +3,7 @@
 
 #define AppName "Analisador LoL"
 #ifndef AppVersion
-  #define AppVersion "1.6.2"
+  #define AppVersion "1.6.3"
 #endif
 #define Author "Guilherme Silvestrini"
 #define AuthorUrl "https://github.com/devsilvver"

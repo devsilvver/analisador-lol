@@ -30,6 +30,8 @@ public sealed class GameInput
     public Dictionary<string, RankInfo> RanksByRiotId { get; init; } = [];
     /// <summary>Build enviada para a loja nesta partida (campeão, rota, região, elo).</summary>
     public (int Champ, string Pos, string Region, string Tier)? ShopBuild { get; init; }
+    /// <summary>Oponente marcado por você durante a partida (id do campeão; 0 = deduzir pela rota).</summary>
+    public int ManualOpponent { get; init; }
     /// <summary>Itens exatos enviados para a loja (núcleo, botas, finais, situacionais).</summary>
     public ShopItems? ShopItems { get; init; }
 }
@@ -718,6 +720,13 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
         }
         view.MyPosition = meP.Position;
         view.LaneOpponent = view.Enemies.FirstOrDefault(e => e.Position != null && e.Position == meP.Position);
+        // Trocado por você na partida (marcar o próprio oponente deduzido volta ao normal)
+        if (AnalisadorLoL.Mode.HasLanes(mode) && input.ManualOpponent > 0 && input.ManualOpponent != view.LaneOpponent?.ChampionId
+            && view.Enemies.FirstOrDefault(e => e.ChampionId == input.ManualOpponent) is { } chosen)
+        {
+            view.LaneOpponent = chosen;
+            view.OpponentManual = true;
+        }
         (view.AllyObjectives, view.EnemyObjectives) = Objectives(d, meP.Team, players);
         if (mode == AnalisadorLoL.Mode.Arena)
         {
@@ -745,6 +754,8 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
             // Mostra a mesma build que foi para a loja do jogo (o jogo só lê a loja ao carregar a partida).
             var shop = input.ShopBuild is { } sb && sb.Champ == meP.ChampionId && sb.Pos == meP.Position ? sb : ((int, string, string, string)?)null;
             (view.BuildRegion, view.BuildTier) = shop is { } x ? (x.Item3, x.Item4) : (s.Region, s.Tier);
+            // Oponente trocado na partida: a build passa a ser contra ele (a loja continua com a antiga, o jogo não relê)
+            if (view.OpponentManual) shop = null;
             view.SameAsShop = shop != null;
             // Contra o oponente de rota e o time inimigo (com os itens que eles já compraram)
             var build = await advisor.GetAsync(meP.ChampionId, meP.Position, view.BuildRegion, view.BuildTier,

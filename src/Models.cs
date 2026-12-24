@@ -80,8 +80,10 @@ public record ChampionBuild(int ChampionId, string Position, string Patch, doubl
     public double? FirstRate { get; init; }
     /// <summary>Motivo curto da escolha (ex.: "Contra Darius no topo · Botas de Aço: 70% de dano físico"); vazio na build geral.</summary>
     public string? Reason { get; init; }
-    /// <summary>Oponente de rota usado para escolher runas e itens (0 = build geral).</summary>
+    /// <summary>Oponente de rota usado para escolher as runas (0 = build geral).</summary>
     public int VsChampionId { get; init; }
+    /// <summary>Oponente de rota usado para escolher o núcleo de itens (0 = poucos jogos contra ele: núcleo da build geral).</summary>
+    public int CoreVsChampionId { get; init; }
 }
 
 public record AugmentStat(int Id, double WinRate, double PickRate, int Play, double? AvgPlace);
@@ -305,6 +307,8 @@ public class GameView
     public string? MyPosition { get; set; }
     public PlayerView? Me { get; set; }
     public PlayerView? LaneOpponent { get; set; }
+    /// <summary>Você trocou o oponente durante a partida: a build mostrada é contra ele, não a que foi para a loja.</summary>
+    public bool OpponentManual { get; set; }
     public List<PlayerView> Allies { get; set; } = [];
     public List<PlayerView> Enemies { get; set; } = [];
     public ChampionBuild? Build { get; set; }
