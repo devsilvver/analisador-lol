@@ -320,17 +320,28 @@ function renderStatus() {
   if (el._last !== html) { el.innerHTML = html; el._last = html; }
 }
 
-/** Versão nova (só no app instalado): botão no pé da barra lateral; um clique baixa, instala e reabre. */
+/** Botão no pé da barra lateral (só no app instalado): um clique procura versão nova e, se houver, baixa, instala e reabre. */
 function renderUpdate(u) {
+  S.update = u;
   const b = $('#upd');
   b.hidden = !u;
   if (!u) return;
   const busy = u.requested && u.status !== 'Falhou';
   b.disabled = busy;
-  b.title = busy ? `Versão ${u.version}: ${u.status || 'preparando'}` : `Nova versão ${u.version} disponível. Clique para atualizar: leva menos de um minuto e o programa reabre sozinho.`;
+  b.classList.toggle('idle', !u.version);
+  b.title = !u.version ? `Versão ${S.version}. Clique para procurar atualização.` : busy ? `Versão ${u.version}: ${u.status || 'preparando'}` : `Nova versão ${u.version} disponível. Clique para atualizar: leva menos de um minuto e o programa reabre sozinho.`;
   b.innerHTML = `<svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>${esc(busy ? (u.status || 'Preparando') : u.status === 'Falhou' ? 'Tentar de novo' : 'Atualizar')}</span>`;
 }
-$('#upd').addEventListener('click', async () => { try { toast(await call('update')); } catch (e) { toast(e.message); } });
+$('#upd').addEventListener('click', async (e) => {
+  const b = e.currentTarget;
+  if (b.disabled) return;
+  b.disabled = true;
+  b.querySelector('span').textContent = 'Procurando';
+  let msg, last = S.update;
+  try { msg = await call('update'); } catch (x) { msg = x.message; }
+  if (S.update === last) renderUpdate(last); // nada mudou: volta ao normal
+  toast(msg);
+});
 
 function renderPage() {
   const main = $('#main');

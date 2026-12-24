@@ -50,6 +50,7 @@ nav button.active { color: var(--accent2); background: var(--accent-bg); }
 .upd { margin-top: 8px; width: 54px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 6px; border: 0; border-radius: 10px; background: var(--accent-bg); color: var(--accent2); font-size: 10px; font-weight: 600; line-height: 1.2; }
 .upd svg { width: 18px; height: 18px; }
 .upd:hover:not(:disabled) { background: var(--accent-line); color: var(--text); }
+.upd.idle { background: none; color: var(--muted); font-weight: 500; }
 .upd[hidden] { display: none; }
 .upd:disabled { color: var(--muted); background: var(--s1); cursor: default; }
 .status .ph { color: var(--text2); font-weight: 600; }

@@ -262,7 +262,7 @@ public sealed class MainForm : Form
             case "clearCache": meta.ClearMetaCache(); engine.Wake(); return true;
             case "openExternal": OpenExternal(Str("url") ?? ""); return true;
             case "hide": HideToTray(); return true;
-            case "update": return updater.Request();
+            case "update": return await updater.CheckNowAsync();
             default: throw new InvalidOperationException("Método desconhecido: " + method);
         }
     }
@@ -280,7 +280,7 @@ public sealed class MainForm : Form
     void OnUpdateChanged()
     {
         var dto = updater.ToDto();
-        updateItem.Visible = dto != null && !updater.Requested;
+        updateItem.Visible = updater.Available != null && !updater.Requested;
         if (updater.Available != null) updateItem.Text = $"Atualizar para a versão {updater.Available}";
         Post($$"""{"event":"update","data":{{JsonSerializer.Serialize(dto, Json.Opts)}}}""");
     }

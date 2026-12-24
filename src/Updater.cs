@@ -156,7 +156,23 @@ public sealed class Updater : IDisposable
         Changed?.Invoke();
     }
 
-    /// <summary>O usuário clicou em atualizar (na tela ou no aviso da bandeja).</summary>
+    /// <summary>Botão "Atualizar" da tela: procura na hora (sem esperar as 6 h) e, se houver versão nova, já atualiza.</summary>
+    public async Task<string> CheckNowAsync()
+    {
+        if (!Enabled) return "Esta cópia não se atualiza sozinha.";
+        if (Requested) return $"A atualização para a versão {Available} já está em andamento.";
+        if (Interlocked.Exchange(ref busy, 1) == 1) return "Já estou procurando, tente de novo em instantes.";
+        var failed = false; var limited = false;
+        try { recheck = false; lastCheck = DateTime.UtcNow; await CheckAsync(); }
+        catch (Exception ex) { failed = true; limited = ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests }; Log.Write("Procurar atualização: " + ex.Message); }
+        finally { Volatile.Write(ref busy, 0); }
+        Arm(failed ? TimeSpan.FromHours(1) : Every); // o relógio pode ter tocado durante a consulta
+        if (Available != null) { announced = true; return Request(); }
+        if (limited) return "O GitHub limitou as consultas desta internet por enquanto. Tente de novo daqui a até 1 hora.";
+        return failed ? "Não deu para procurar atualização agora. Confira a internet e tente de novo." : $"Você já está na versão mais nova ({Current}).";
+    }
+
+    /// <summary>O usuário clicou em atualizar (no aviso ou no menu da bandeja).</summary>
     public string Request()
     {
         if (!Enabled || Available == null) return "Nenhuma atualização disponível.";
@@ -245,7 +261,7 @@ public sealed class Updater : IDisposable
     void SetStatus(string s) { Status = s; Changed?.Invoke(); }
 
     /// <summary>Dados para a tela (botão na barra lateral).</summary>
-    public object? ToDto() => Enabled && Available != null ? new { version = Available, status = Status, requested = Requested } : null;
+    public object? ToDto() => Enabled ? new { version = Available, status = Status, requested = Requested } : null;
 
     public void Dispose() => timer.Dispose();
 }

@@ -816,6 +816,32 @@ public sealed class Engine : IDisposable
             : $"O cliente recusou as runas ({(int?)res?.StatusCode}).";
     }
 
+    // O cliente recusa (erro 413) quando todos os conjuntos juntos passam de 64 KB: guarda só os "AL" mais recentes, com folga.
+    const int MaxOldSets = 15, MaxSetsChars = 48_000;
+    static readonly System.Text.RegularExpressions.Regex OurSet = new(@"^AL .+ \(\d+\.\d+( [^()]*)?\)$");
+
+    /// <summary>
+    /// Conjuntos que continuam na loja: todos os que não são do app e os "AL" mais recentes de outros campeões (o deste
+    /// campeão é refeito). O cliente guarda na ordem de criação: os primeiros são os mais antigos.
+    /// </summary>
+    public static JsonArray KeepSets(JsonArray sets, int championId, out int dropped)
+    {
+        static bool Ours(JsonNode n) => OurSet.IsMatch(n["title"]?.GetValue<string>() ?? "") && n["associatedChampions"] is JsonArray { Count: 1 };
+        var all = sets.Where(n => n != null).Select(n => n!)
+            .Where(n => !(Ours(n) && n["associatedChampions"]![0]?.GetValue<int>() == championId)).ToList();
+        var size = all.Where(n => !Ours(n)).Sum(n => n.ToJsonString().Length);
+        var recent = new HashSet<JsonNode>();
+        foreach (var n in all.Where(Ours).Reverse())
+        {
+            size += n.ToJsonString().Length;
+            if (recent.Count >= MaxOldSets || size > MaxSetsChars) break;
+            recent.Add(n);
+        }
+        var kept = all.Where(n => !Ours(n) || recent.Contains(n)).ToList();
+        dropped = all.Count - kept.Count;
+        return new JsonArray(kept.Select(n => n.DeepClone()).ToArray());
+    }
+
     public async Task<string> ImportItemSet(int championId, string position)
     {
         if (DemoActive) return "No modo demonstração nada é enviado ao cliente.";
@@ -826,14 +852,7 @@ public sealed class Engine : IDisposable
 
         var path = $"/lol-item-sets/v1/item-sets/{summonerId}/sets";
         var current = await lcu.GetAsync(path) as JsonObject ?? new JsonObject { ["accountId"] = summonerId, ["timestamp"] = 0 };
-        var sets = current["itemSets"] as JsonArray ?? [];
-        var keep = new JsonArray();
-        foreach (var set in sets.ToList())
-        {
-            var mine = set?["title"]?.GetValue<string>()?.StartsWith("AL ") == true &&
-                       (set["associatedChampions"] as JsonArray)?.Any(c => c?.GetValue<int>() == championId) == true;
-            if (!mine && set != null) keep.Add(set.DeepClone());
-        }
+        var keep = KeepSets(current["itemSets"] as JsonArray ?? [], championId, out var dropped);
 
         static string Pct(double v) => (v * 100).ToString("0") + "%";
         JsonObject Block(string title, IEnumerable<int> ids) => new()
@@ -881,6 +900,7 @@ public sealed class Engine : IDisposable
         current["itemSets"] = keep;
         using var res = await lcu.SendAsync(HttpMethod.Put, path, current);
         if (res?.IsSuccessStatusCode != true) return $"O cliente recusou a build ({(int?)res?.StatusCode}).";
+        if (dropped > 0) Log.Write($"Loja: {dropped} conjunto(s) AL antigo(s) apagado(s) para caber no limite do cliente.");
         shopBuild = (championId, position, Settings.Region, Settings.Tier);
         shopItems = new ShopItems(coreIds, bootIds, lateIds, sitIds) { Reason = b.Reason };
         SaveShopBuild();
