@@ -261,7 +261,7 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
         // Builds (com os confrontos) dos candidatos relevantes a oponente
         var candBuilds = new List<(OpponentCandidate c, ChampionBuild b)>();
         var candTasks = view.OpponentCandidates.Where(c => c.Chance >= 0.15).Take(3)
-            .Select(async c => (c, b: await meta.GetBuildAsync(c.ChampionId, pos!, s.Region, s.Tier))).ToList();
+            .Select(async c => (c, b: await WithCountersAsync(c.ChampionId, pos!, s.Region, s.Tier))).ToList();
         // Sua build: 1º contra o oponente de rota, depois ajustada ao time inimigo (BuildAdvisor)
         var (advOpp, advChance) = BuildAdvisor.Opponent(view);
         view.BuildCtx = BuildAdvisor.Ctx(view);
@@ -290,7 +290,8 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
         {
             var mm = myBuild?.Counters.FirstOrDefault(m => m.ChampionId == oppId);
             var om = oppBuild?.Counters.FirstOrDefault(m => m.ChampionId == view.MyChampionId);
-            view.MyMatchup = mm != null ? mm : om != null ? new Matchup(oppId, om.Play, 1 - om.WinRate) : null;
+            // A maior amostra das duas (a mesma que a lista de sugestões usa)
+            view.MyMatchup = om != null && om.Play > (mm?.Play ?? 0) ? new Matchup(oppId, om.Play, 1 - om.WinRate) : mm;
         }
 
         static List<PlayerView> Team(IEnumerable<Slot> slots) =>
@@ -300,7 +301,9 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
 
         if (pos != null)
         {
-            view.Suggestions = Suggest(tier, pos, view, unavailable, candBuilds, input, allySyn);
+            // Força geral na mesma amostra dos confrontos (mundo): separa "é forte" de "é bom contra este oponente"
+            var world = candBuilds.Count > 0 && s.Region != Global ? await meta.GetTierListAsync(Global, s.Tier) ?? tier : tier;
+            view.Suggestions = Suggest(tier, world, pos, view, unavailable, candBuilds, input, allySyn);
             view.BanSuggestions = SuggestBans(tier, pos, view, myBuild, input);
         }
         else view.Notice = "Escolha sua rota para ver as sugestões.";
@@ -480,7 +483,26 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
         }
     }
 
-    List<Suggestion> Suggest(List<TierEntry> tier, string pos, ChampSelectView view, HashSet<int> unavailable,
+    const string Global = "global";
+
+    /// <summary>
+    /// Build do campeão com os confrontos da maior amostra: a região sozinha tem poucas centenas de jogos por confronto,
+    /// o mundo tem milhares (nunca soma: a mundial já inclui a região).
+    /// </summary>
+    async Task<ChampionBuild?> WithCountersAsync(int championId, string pos, string region, string tier)
+    {
+        var worldTask = region != Global ? meta.GetBuildAsync(championId, pos, Global, tier) : null;
+        var local = await meta.GetBuildAsync(championId, pos, region, tier);
+        var world = worldTask == null ? null : await worldTask;
+        if (local == null || world == null) return local ?? world;
+        return local with { Counters = local.Counters.Concat(world.Counters).GroupBy(m => m.ChampionId).Select(g => g.MaxBy(m => m.Play)!).ToArray() };
+    }
+
+    /// <summary>
+    /// Notas da lista. Oponente conhecido: manda a vantagem no confronto (quanto o campeão ganha dele além do que a força
+    /// geral dos dois explica); força geral e maestria só completam. Oponente ainda oculto: mandam os seus campeões.
+    /// </summary>
+    List<Suggestion> Suggest(List<TierEntry> tier, List<TierEntry> world, string pos, ChampSelectView view, HashSet<int> unavailable,
         List<(OpponentCandidate c, ChampionBuild b)> candBuilds, ChampSelectInput input,
         List<(Slot ally, bool lane, Dictionary<int, DuoSynergy> map)> allySyn)
     {
@@ -506,42 +528,46 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
             if (s.OwnedOnly && !owned) continue;
 
             var sug = new Suggestion { ChampionId = e.ChampionId, WinRate = e.WinRate, PickRate = e.PickRate, Tier = e.Tier, Owned = owned };
-            // Base da nota: taxa de vitória esperada. Com oponente conhecido, usa o confronto direto
-            // (suavizado pela média do campeão: poucos jogos pesam pouco).
             var wr = Smooth(e.WinRate, e.Play, 0.5, 2000);
-            var expected = wr;
+            double edge = 0, known = 0;
             if (wr >= 0.515) sug.Reasons.Add($"Forte no meta: {Pct(e.WinRate)} de vitórias");
 
-            // Oponente incerto: média dos confrontos pesada pela chance de cada candidato estar na sua rota
-            // (o resto da chance — rota ainda sem inimigo — fica com a taxa geral do campeão).
+            // Oponente incerto: cada confronto vale a chance de ele estar na sua rota.
             if (cands.Count > 0)
             {
-                double mix = 0, weight = 0;
+                var gen = WorldWr(e.ChampionId, wr);
                 foreach (var (c, map) in cands)
                 {
-                    var vs = map.TryGetValue(e.ChampionId, out var mc) && mc.Play > 0 ? Smooth(1 - mc.WinRate, mc.Play, wr, 300) : wr;
-                    mix += c.Chance * vs; weight += c.Chance;
-                    if (c.ChampionId != oppId || mc == null || mc.Play == 0) continue;
+                    known += c.Chance;
+                    // Esperado só pela força geral dos dois; o que passar disso é vantagem de confronto (poucos jogos pesam pouco)
+                    var even = 0.5 + (gen - 0.5) - (WorldWr(c.ChampionId, 0.5) - 0.5);
+                    var vs = map.TryGetValue(e.ChampionId, out var mc) && mc.Play > 0 ? Smooth(1 - mc.WinRate, mc.Play, even, 400) : even;
+                    edge += c.Chance * (vs - even);
+                    if (c.ChampionId != oppId || mc == null || mc.Play == 0 || (c.Chance < 0.5 && !view.OpponentManual)) continue;
                     sug.MatchupWinRate = 1 - mc.WinRate;
                     sug.MatchupGames = mc.Play;
                     var doubt = sure ? "" : $" · provável ({c.Chance * 100:0}%)";
-                    if (vs >= 0.512) sug.Reasons.Add($"Vence {oppName}: {Pct(1 - mc.WinRate)} em {Num(mc.Play)} jogos{doubt}");
-                    else if (vs <= 0.488) sug.Reasons.Add($"Desvantagem contra {oppName} ({Pct(1 - mc.WinRate)}){doubt}");
+                    sug.Counter = vs >= 0.515 && vs - even >= 0.01 && mc.Play >= 200;
+                    if (vs >= 0.512) sug.Reasons.Insert(0, sug.Counter ? $"+{((vs - even) * 100).ToString("0.0", Br)} que o normal · {Num(mc.Play)} jogos{doubt}" : $"Vence {oppName} · {Num(mc.Play)} jogos{doubt}");
+                    else if (vs <= 0.488) sug.Reasons.Insert(0, $"Desvantagem contra {oppName} · {Num(mc.Play)} jogos{doubt}");
                 }
-                expected = mix + Math.Max(0, 1 - weight) * wr;
                 // Contra os outros candidatos: avisa quando o campeão sofre contra algum deles
                 foreach (var (c, map) in cands.Where(x => x.c.ChampionId != oppId && x.c.Chance >= 0.2))
                     if (map.TryGetValue(e.ChampionId, out var mc2) && mc2.Play >= 100 && 1 - mc2.WinRate <= 0.47)
                         sug.Reasons.Add($"Se o oponente for {Name(c.ChampionId)}: só {Pct(1 - mc2.WinRate)}");
             }
-            double score = (expected - 0.5) * 100 + 0.5 * e.Tier switch { 1 => 1.5, 2 => 1, 3 => 0, 4 => -0.5, 5 => -1, _ => 0 };
+            known = Math.Min(1, known);
+            double score = edge * 150 + (wr - 0.5) * 50 + 0.25 * e.Tier switch { 1 => 1.5, 2 => 1, 3 => 0, 4 => -0.5, 5 => -1, _ => 0 };
+
+            // Sem oponente para justificar, campeão fraco no momento não sobe só pela maestria
+            if (wr < 0.49) score -= (0.49 - wr) * 200 * (1 - known);
 
             // Sinergia com os aliados escolhidos: a dupla da rota (atirador + suporte) pesa ~3x mais que os outros
             foreach (var (ally, lane, map) in allySyn)
             {
                 if (!map.TryGetValue(e.ChampionId, out var d) || d.Play < 50) continue;
                 var pk = Pick(tier, pos, e.ChampionId, ally, lane, d, input, unavailable);
-                score += pk.Lift * 100 * (lane ? 1.0 : 0.35);
+                score += pk.Lift * 100 * (lane ? 1.0 : 1.5 - 0.9 * known);
                 if (sug.Synergy == null || (pk.LanePartner && !sug.Synergy.LanePartner) || (pk.LanePartner == sug.Synergy.LanePartner && pk.Lift > sug.Synergy.Lift))
                     sug.Synergy = pk;
                 if (lane && pk.Lift >= 0.005) sug.Reasons.Add($"Dupla forte com {Name(ally.ChampionId)}: {Pct(d.WinRate)} juntos em {Num(d.Play)} jogos");
@@ -562,13 +588,18 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
             if (input.Mastery.TryGetValue(e.ChampionId, out var pts) && pts > 0)
             {
                 sug.Mastery = pts;
-                score += s.MasteryWeight * Math.Min(4, 1.6 * Math.Log10(pts / 1000.0 + 1));
+                // Sem oponente, a maestria não tem teto: é o que separa o campeão que você joga do que só está forte no meta
+                var k = Math.Log10(pts / 1000.0 + 1);
+                score += s.MasteryWeight * (0.5 * known * Math.Min(4, 1.6 * k) + 2.4 * (1 - known) * k);
                 if (pts >= 20000) sug.Reasons.Add($"Você domina: {Num(pts)} pts de maestria");
             }
             sug.Score = Math.Round(score, 1);
             list.Add(sug);
         }
-        return list.OrderByDescending(x => x.Score).Take(12).ToList();
+        // Counters do oponente primeiro (só quando ele é quase certo)
+        return list.OrderByDescending(x => sure && x.Counter).ThenByDescending(x => x.Score).Take(12).ToList();
+
+        double WorldWr(int id, double none) => world.FirstOrDefault(t => t.ChampionId == id && t.Position == pos) is { } w ? Smooth(w.WinRate, w.Play, 0.5, 2000) : none;
     }
 
     List<Suggestion> SuggestBans(List<TierEntry> tier, string pos, ChampSelectView view, ChampionBuild? myBuild, ChampSelectInput input)
@@ -765,7 +796,7 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
             view.Build = build;
             if (build != null) FillBuildPath(view, build, meP, active, shop != null ? input.ShopItems : null);
             if (build != null && view.LaneOpponent != null)
-                view.MyMatchup = build.Counters.FirstOrDefault(m => m.ChampionId == view.LaneOpponent.ChampionId);
+                view.MyMatchup = (await WithCountersAsync(meP.ChampionId, meP.Position, view.BuildRegion, view.BuildTier))?.Counters.FirstOrDefault(m => m.ChampionId == view.LaneOpponent.ChampionId);
         }
 
         var (threats, situational) = Situational.Analyze(meta, meP, view.Enemies, view.Build, mode);
@@ -818,6 +849,9 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
         return (ally, enemy);
     }
 
+    /// <summary>Companheiros da selva: Garrabrasa, Andabrisas e Esmagamusgo (cada um com dois IDs na loja).</summary>
+    static readonly HashSet<int> JunglePets = [1101, 1102, 1103, 1105, 1106, 1107];
+
     void FillBuildPath(GameView view, ChampionBuild build, PlayerView me, JsonNode? active, ShopItems? shop)
     {
         var owned = me.Items.ToHashSet();
@@ -847,6 +881,24 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
         view.NextItem = view.CorePath.FirstOrDefault(x => x.Status != "comprado")?.ItemId
                         ?? (view.Boots is { Status: not "comprado" } ? (int?)view.Boots.ItemId : null)
                         ?? view.LateOptions.FirstOrDefault(x => x.Status != "comprado")?.ItemId;
+
+        // Selva: o companheiro é a primeira compra. Ele some da mochila quando cresce, por isso só é cobrado no começo.
+        if (me.Position == Pos.Jungle && build.Mode == AnalisadorLoL.Mode.Classic)
+        {
+            var mine = me.Items.FirstOrDefault(JunglePets.Contains);
+            var set = shop?.Starters.Any(JunglePets.Contains) == true ? shop.Starters
+                : build.Starters.Select(x => x.Ids).FirstOrDefault(ids => ids.Any(JunglePets.Contains)) ?? [];
+            var pet = mine > 0 ? mine : set.FirstOrDefault(JunglePets.Contains);
+            if (pet > 0 && Exists(pet) && (mine > 0 || view.GameTime < 240))
+            {
+                view.JungleItem = Step(pet);
+                if (mine == 0)
+                {
+                    view.JungleExtra = set.Where(id => id != pet && Exists(id)).Distinct().ToList();
+                    view.NextItem = pet;
+                }
+            }
+        }
 
         // Próxima habilidade: pontos já gastos (soma dos níveis de Q/W/E/R) indicam a posição na ordem
         var order = build.Skills.FirstOrDefault()?.Order;

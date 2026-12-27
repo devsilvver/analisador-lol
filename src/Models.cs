@@ -174,6 +174,8 @@ public class Suggestion
     public int Tier { get; set; }
     public double? MatchupWinRate { get; set; }
     public int? MatchupGames { get; set; }
+    /// <summary>Vence o oponente de rota com folga e bem acima do que a força geral dos dois explicaria.</summary>
+    public bool Counter { get; set; }
     /// <summary>Sinergia mais forte com um aliado já escolhido (dupla de rota tem prioridade).</summary>
     public SynergyPick? Synergy { get; set; }
     public bool Owned { get; set; } = true;
@@ -261,6 +263,8 @@ public record ShopItems(int[] Core, int[] Boots, int[] Late, int[] Situational)
 {
     /// <summary>Motivo da build enviada (contra quem e os ajustes ao time), para a tela da partida.</summary>
     public string? Reason { get; init; }
+    /// <summary>Itens iniciais enviados (na selva, trazem o companheiro).</summary>
+    public int[] Starters { get; init; } = [];
 }
 
 public class SituationalItem
@@ -316,6 +320,10 @@ public class GameView
     public BuildStep? Boots { get; set; }
     public List<BuildStep> LateOptions { get; set; } = [];
     public int? NextItem { get; set; }
+    /// <summary>Selva: companheiro recomendado (ou o que você já tem). Nulo fora da selva e depois que ele cresce e some da mochila.</summary>
+    public BuildStep? JungleItem { get; set; }
+    /// <summary>Outros itens iniciais que vão junto com o companheiro (poção).</summary>
+    public List<int> JungleExtra { get; set; } = [];
     public List<SituationalItem> Situational { get; set; } = [];
     public ThreatInfo Threats { get; set; } = new();
     public DamageSplit? AllyDamage { get; set; }

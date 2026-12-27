@@ -81,6 +81,30 @@ public static class Demo
     }
     """)!;
 
+    /// <summary>"selva-selecao": você na selva contra Lee Sin; "selva-aberta-selecao": o caçador inimigo ainda não escolheu.</summary>
+    public static JsonNode JungleSession(bool open)
+    {
+        var s = Session();
+        var team = s["myTeam"]!.AsArray();
+        team[0]!["assignedPosition"] = "jungle"; team[0]!["championPickIntent"] = 0;
+        team[1]!["assignedPosition"] = "top"; team[1]!["championId"] = 266;
+        s["actions"]![1]![0]!["championId"] = 266;
+        s["actions"]![2]![0]!["championId"] = 0;
+        if (open) { s["theirTeam"]![1]!["championId"] = 0; s["actions"]![1]![3]!["completed"] = false; s["actions"]![1]![3]!["championId"] = 0; }
+        return s;
+    }
+
+    /// <summary>"selva-partida": você é a Vi, começo de jogo, ainda sem itens.</summary>
+    public static JsonNode JungleGame()
+    {
+        var g = Game();
+        g["activePlayer"]!["riotId"] = "Aliado1#BR1";
+        g["gameData"]!["gameTime"] = 20.0;
+        g["events"] = new JsonObject { ["Events"] = new JsonArray() };
+        foreach (var p in g["allPlayers"]!.AsArray()) { p!["items"] = new JsonArray(); p["level"] = 1; }
+        return g;
+    }
+
     static string Player(string riot, string key, string team, string pos, int lvl, int k, int d, int a, int cs, int[] items, string s1, string s2) => $$"""
       { "riotId": "{{riot}}", "rawChampionName": "game_character_displayname_{{key}}", "championName": "{{key}}", "team": "{{team}}",
         "position": "{{pos}}", "level": {{lvl}}, "isDead": false, "respawnTimer": 0,

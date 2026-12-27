@@ -566,7 +566,7 @@ function sugRow(s, i, opts) {
     main = kpi(s.avgPlace ? dec(s.avgPlace) + 'º' : '—', 'posição média');
     second = kpi(pct(s.winRate, 0), 'top 4', '', 'dim');
   } else if (opts.oppName && s.matchupWinRate != null) {
-    main = kpi(pct(s.matchupWinRate), 'vs ' + esc(opts.oppName), wrCls(s.matchupWinRate));
+    main = kpi(pct(s.matchupWinRate), 'contra ' + esc(opts.oppName), wrCls(s.matchupWinRate));
     second = kpi(pct(s.winRate), 'geral', '', 'dim');
   } else {
     main = kpi(pct(s.winRate), opts.oppName ? 'geral' : 'vitórias', wrCls(s.winRate));
@@ -576,9 +576,9 @@ function sugRow(s, i, opts) {
     !s.owned && !opts.random ? '<span class="tag">não tem</span>' : '',
     s.synergy && s.synergy.lift >= 0.005 ? `<span class="tag syn" title="${esc(cname(s.championId))} + ${esc(cname(s.synergy.withChampionId))}: ${pct(s.synergy.winRate)} juntos em ${num(s.synergy.play)} jogos">${s.synergy.lanePartner ? 'dupla' : 'combina'} c/ ${esc(cname(s.synergy.withChampionId))}</span>` : '',
   ].join('');
-  return `<div class="sug ${i === 0 ? 'top' : ''} ${opts.preview === s.championId ? 'sel' : ''} ${s.source === 'seu' ? 'mine' : ''}" data-act="preview" data-c="${s.championId}" title="Escolhido em ${pct(s.pickRate)} das partidas · clique para ver a build">
+  return `<div class="sug ${s.counter && opts.oppName ? 'ctr' : ''} ${i === 0 ? 'top' : ''} ${opts.preview === s.championId ? 'sel' : ''} ${s.source === 'seu' ? 'mine' : ''}" data-act="preview" data-c="${s.championId}" title="Escolhido em ${pct(s.pickRate)} das partidas · clique para ver a build&#10;${esc(s.reasons.join('\n'))}">
     <span class="n">${i + 1}</span>${champImg(s.championId, i === 0 ? 'c40' : 'c36')}
-    <div class="grow"><div class="l1"><b>${esc(cname(s.championId))}</b>${tierBadge(s.tier)}${tags}</div><div class="l2 one">${reasons}</div></div>
+    <div class="grow"><div class="l1"><b>${esc(cname(s.championId))}</b>${s.counter && opts.oppName ? `<span class="tag ctr" title="Ganha de ${esc(opts.oppName)} mais do que a força geral dos dois explica">COUNTER</span>` : ''}${tierBadge(s.tier)}${tags}</div><div class="l2 one">${reasons}</div></div>
     ${second}${main}
     ${s.source === 'banco' ? `<button class="btn pri sm" data-act="bench" data-c="${s.championId}">Pegar</button>` : ''}
   </div>`;
@@ -601,6 +601,14 @@ function csPreviewChamp(cs) {
   return S.csPrev?.c ?? (cs.myChampionId || cs.suggestions[0]?.championId || 0);
 }
 
+/** Vitória contra o oponente com a mesma amostra da lista (a da build é só da região e daria outro número). */
+function csVs(cs, champ, mine) {
+  if (!cs.laneOpponent) return null;
+  if (mine && cs.myMatchup) return { ...cs.myMatchup, championId: cs.laneOpponent.championId };
+  const s = cs.suggestions.find((x) => x.championId === champ);
+  return s?.matchupWinRate != null ? { championId: cs.laneOpponent.championId, winRate: s.matchupWinRate, play: s.matchupGames } : null;
+}
+
 /** Coluna da build na seleção (sempre preenchida: seu campeão ou a prévia de uma sugestão). */
 function csBuild(cs, pos, mode) {
   const champ = csPreviewChamp(cs);
@@ -614,7 +622,7 @@ function csBuild(cs, pos, mode) {
   const aside = (!mine && cs.myChampionId ? `<button class="btn sm ghost" data-act="preview" data-c="0">Voltar ao seu</button>` : '')
     + (b ? `<button class="btn sm" data-act="champ" data-c="${b.championId}" data-p="${b.position}" data-m="${b.mode ?? mode}">Detalhes</button>` : '');
   let body;
-  if (b) body = buildCompact(b, { spells: mode !== 'arena', opp: cs.laneOpponent?.championId, skills: VH() >= 670 });
+  if (b) body = buildCompact(b, { spells: mode !== 'arena', opp: cs.laneOpponent?.championId, vs: csVs(cs, champ, mine), skills: VH() >= 670 });
   else if (b === false) body = `<div class="muted">Sem estatísticas de ${esc(cname(champ))} para esta rota.</div>`;
   else {
     if (!S.loading[key]) getBuild(champ, pos, mode, ctx).then((r) => { if (!r) S.builds[key] = false; if (S.page === 'live') renderPage(); });
@@ -690,13 +698,19 @@ function renderChampSelect(cs) {
   const posButtons = POS.map((p) => `<button class="${cs.myPosition === p ? 'on' : ''}" data-act="pos" data-v="${p}">${POS_NAME[p]}</button>`).join('');
   const myPos = cs.myPosition ?? '';
   const preview = csPreviewChamp(cs);
-  const hasMu = cs.suggestions.some((x) => x.matchupWinRate != null);
+  // Palpite fraco (menos de 50%) não conta como oponente: a lista é a geral, até ele aparecer
+  const chance = cs.opponentManual ? 1 : cs.opponentCandidates?.[0]?.chance ?? 1;
+  const known = !!opp && chance >= 0.5;
+  const hasMu = known && cs.suggestions.some((x) => x.matchupWinRate != null);
   const syn = synergyCard(cs);
   const banTurn = cs.myTurnToBan;
   const showBans = !banTurn && !cs.final && !cs.myLocked;
   const n = sugCount(cs, (syn ? 114 : 0) + (banTurn ? 100 : 0));
   const sugs = cs.suggestions.slice(0, n).map((s, i) => sugRow(s, i, { preview, oppName: hasMu ? oppName : '' })).join('');
-  const title = opp ? `Melhores contra <b>${esc(oppName)}</b>` : `Melhores para <b>${esc(POS_NAME[cs.myPosition] ?? 'sua rota')}</b>`;
+  const sure = chance >= 0.95;
+  const nCtr = cs.suggestions.slice(0, n).filter((x) => x.counter).length;
+  const title = known ? `${nCtr ? 'Counters de' : 'Melhores contra'} <b class="bad">${esc(oppName)}</b>${sure ? '' : ' <span class="warn">(provável)</span>'}` : `Melhores para <b>${esc(POS_NAME[cs.myPosition] ?? 'sua rota')}</b>`;
+  const hint = known || !cs.myPosition ? 'clique para ver a build' : '<span class="warn">rival ainda não escolheu</span>';
   return `<div class="page">
   ${csHead(cs, {
     sub: `<div class="sub"><span title="Rota ${esc(cs.positionSource)}">Rota</span><span class="seg">${posButtons}</span></div>`,
@@ -707,7 +721,7 @@ function renderChampSelect(cs) {
     <div class="col">${teamsCard(cs, opp, 'classic')}</div>
     <div class="col">
       ${banTurn ? bansCard(cs, myPos, true) : ''}
-      <div class="card fill picks ${cs.myTurnToPick ? 'turn' : ''}">${sec(title, 'clique para ver a build')}
+      <div class="card fill picks ${cs.myTurnToPick ? 'turn' : ''}">${sec(title, hint)}
         <div class="sug-list">${sugs || '<div class="muted">Sem sugestões ainda.</div>'}</div></div>
       ${syn}
     </div>
@@ -794,7 +808,7 @@ function buildCompact(b, opts = {}) {
   const known = (b.counters ?? []).filter((m) => m.play >= 100);
   const strong = [...known].sort((x, y) => y.winRate - x.winRate).slice(0, 6);
   const weak = [...known].sort((x, y) => x.winRate - y.winRate).slice(0, 6);
-  const vs = opts.opp ? (b.counters ?? []).find((m) => m.championId === opts.opp) : null;
+  const vs = opts.vs ?? (opts.opp ? (b.counters ?? []).find((m) => m.championId === opts.opp) : null);
   const mus = (list) => `<div class="val mus">${list.map((m) => `<div class="mu click" data-act="champ" data-c="${m.championId}" data-p="${b.position}" title="${esc(cname(m.championId))}: ${pct(m.winRate)} em ${num(m.play)} jogos">${champImg(m.championId, 'c28')}<span class="${wrCls(m.winRate)}">${pct(m.winRate, 0)}</span></div>`).join('')}</div>`;
   const hero = isArena && b.avgPlace ? kpi(dec(b.avgPlace, 2) + 'º', 'posição média', '', 'l') : kpi(pct(b.winRate), 'vitórias', wrCls(b.winRate), 'l');
   // Linhas da tabela: o espaço que sobra no cartão é dividido entre elas, até um limite (poucas linhas não ficam soltas)
@@ -972,9 +986,13 @@ function arenaFoes(g) {
 }
 
 /** Destaque principal da partida: o que comprar agora (e a habilidade a subir); depois o caminho da build. */
+const PET_NOTE = Object.fromEntries([[[1101, 1107], 'queima e lentidão'], [[1102, 1106], 'velocidade'], [[1103, 1105], 'escudo']].flatMap(([ids, t]) => ids.map((id) => [id, t])));
 function buyCard(g, extra = '') {
   const next = g.nextItem ? S.items[g.nextItem] : null;
   const opp = g.laneOpponent;
+  const jg = g.jungleItem;
+  const buyPet = jg && g.nextItem === jg.itemId && jg.status !== 'comprado';
+  const pet = jg ? `<span class="lbl">Selva</span><div class="val items jg">${itemStep(jg, 'i28')}${buyPet ? g.jungleExtra.map((id) => '<span class="arrow">+</span>' + itemImg(id, 'i24')).join('') : ''}<span class="one">${esc(PET_NOTE[jg.itemId] ?? '')}</span></div>` : '';
   const shop = g.sameAsShop ? '<span class="tag good" title="Os mesmos itens do conjunto AL na loja do jogo">= loja</span>'
     : g.opponentManual ? '<span class="tag" title="A loja do jogo só lê a build ao carregar a partida: procure estes itens pelo nome">fora da loja</span>'
     : g.build ? '<span class="tag" title="Nenhuma build do app foi enviada para a loja nesta partida">fora da loja</span>' : '';
@@ -982,10 +1000,10 @@ function buyCard(g, extra = '') {
   const foes = g.mode === 'classic' && g.build ? g.enemies.filter((e) => e.championId) : [];
   const rivals = foes.length ? `<span class="lbl">Rival</span><div class="val rivals">${foes.map((e) => `<button class="opp-alt ${e.championId === opp?.championId ? 'on' : ''}" data-act="gopp" data-v="${e.championId}" title="${e.championId === opp?.championId ? `Build contra ${esc(cname(e.championId))}` : `Trocar a build para enfrentar ${esc(cname(e.championId))}`}">${champImg(e.championId, 'c22')}</button>`).join('')}${g.opponentManual ? '<button class="opp-alt txt" data-act="gopp" data-v="0" title="Voltar ao rival da sua rota e à build da loja">auto</button>' : ''}</div>` : '';
   const nsk = g.nextSkill ? `<div class="nsk"><b>${g.nextSkill}</b><span>habilidade</span></div>` : '';
-  return `<div class="card buy">${sec('Próxima compra', aside)}
-    ${next ? `<div class="next">${itemImg(g.nextItem, 'i52')}<div class="grow" style="min-width:0"><div class="nx">${esc(next.name)}</div><div class="cost"><span class="coin"></span>${num(next.gold)}</div></div>${nsk}</div>`
+  return `<div class="card buy">${sec(buyPet ? '<b class="gold">Item da selva</b>' : 'Próxima compra', aside)}
+    ${next ? `<div class="next">${itemImg(g.nextItem, 'i52')}<div class="grow" style="min-width:0"><div class="nx">${esc(next.name)}</div><div class="cost"><span class="coin"></span>${num(next.gold)}${buyPet ? ' · primeira compra' : ''}</div></div>${nsk}</div>`
       : `<div class="next"><div class="grow ${g.build ? 'done-msg' : 'muted'}">${g.build ? 'Build principal completa' : 'Sem dados de build para este campeão/modo.'}</div>${nsk}</div>`}
-    ${rivals || g.corePath.length || g.lateOptions.length ? `<div class="kv">${rivals}
+    ${rivals || pet || g.corePath.length || g.lateOptions.length ? `<div class="kv">${rivals}${pet}
       ${g.corePath.length ? `<span class="lbl">Caminho</span><div class="val items">${g.corePath.map((s, i) => (i ? '<span class="arrow">›</span>' : '') + itemStep(s, 'i28')).join('')}${g.boots ? '<span class="arrow">+</span>' + itemStep(g.boots, 'i28') : ''}</div>` : ''}
       ${g.lateOptions.length ? `<span class="lbl">Opções</span><div class="val items">${g.lateOptions.map((s) => itemStep(s, 'i24')).join('')}</div>` : ''}
     </div>` : ''}${g.build?.reason ? `<div class="why" title="${esc(g.build.reason)}&#10;Build escolhida primeiro pelo confronto de rota, depois ajustada ao time inimigo">${esc(g.build.reason)}</div>` : ''}${extra}</div>`;

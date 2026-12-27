@@ -131,7 +131,7 @@ public sealed class Engine : IDisposable
             if (!File.Exists(ShopFile) || DateTime.Now - File.GetLastWriteTime(ShopFile) > TimeSpan.FromHours(3)) return (null, null);
             var n = JsonNode.Parse(File.ReadAllText(ShopFile))!;
             int[] Ids(string k) => (n[k] as JsonArray)?.Select(x => x!.GetValue<int>()).ToArray() ?? [];
-            var items = n["core"] is JsonArray ? new ShopItems(Ids("core"), Ids("boots"), Ids("late"), Ids("sit")) { Reason = n["reason"]?.GetValue<string>() } : null;
+            var items = n["core"] is JsonArray ? new ShopItems(Ids("core"), Ids("boots"), Ids("late"), Ids("sit")) { Reason = n["reason"]?.GetValue<string>(), Starters = Ids("start") } : null;
             return ((n["champ"]!.GetValue<int>(), n["pos"]!.GetValue<string>(), n["region"]!.GetValue<string>(), n["tier"]!.GetValue<string>()), items);
         }
         catch { return (null, null); }
@@ -148,7 +148,7 @@ public sealed class Engine : IDisposable
             {
                 ["champ"] = b.Champ, ["pos"] = b.Pos, ["region"] = b.Region, ["tier"] = b.Tier,
                 ["core"] = Arr(shopItems?.Core), ["boots"] = Arr(shopItems?.Boots), ["late"] = Arr(shopItems?.Late), ["sit"] = Arr(shopItems?.Situational),
-                ["reason"] = shopItems?.Reason,
+                ["reason"] = shopItems?.Reason, ["start"] = Arr(shopItems?.Starters),
             }.ToJsonString());
         }
         catch { }
@@ -201,7 +201,7 @@ public sealed class Engine : IDisposable
             var dm = Demo.ModeOf(DemoMode);
             state.Mode = dm; state.ModeName = Mode.Name(dm);
             state.Client = new ClientInfo { Connected = true, Phase = "ChampSelect", Summoner = "Demonstração" };
-            state.ChampSelect = await analyzer.ChampSelectAsync(new ChampSelectInput { Session = Demo.Session(dm), Mastery = Demo.Mastery, ManualPosition = manualPosition, ManualOpponentCell = manualOpponentCell, Mode = dm });
+            state.ChampSelect = await analyzer.ChampSelectAsync(new ChampSelectInput { Session = DemoMode.StartsWith("selva") ? Demo.JungleSession(DemoMode.Contains("aberta")) : Demo.Session(dm), Mastery = Demo.Mastery, ManualPosition = manualPosition, ManualOpponentCell = manualOpponentCell, Mode = dm });
             ApplyParties(state.ChampSelect.Allies, Demo.Parties(state.ChampSelect.Allies));
             lastSelect = state.ChampSelect;
             Publish(state);
@@ -213,7 +213,7 @@ public sealed class Engine : IDisposable
             var dm = Demo.ModeOf(DemoMode);
             state.Mode = dm; state.ModeName = Mode.Name(dm);
             state.Client = new ClientInfo { Connected = true, Phase = "InProgress", Summoner = "Demonstração", LiveGame = true };
-            state.Game = await analyzer.GameAsync(new GameInput { Data = Demo.Game(dm), Mode = dm, ManualOpponent = manualGameOpponent,
+            state.Game = await analyzer.GameAsync(new GameInput { Data = DemoMode.StartsWith("selva") ? Demo.JungleGame() : Demo.Game(dm), Mode = dm, ManualOpponent = manualGameOpponent,
                 ArenaTeam = dm == Mode.Arena ? [new ArenaMate("demo", "Aliado1", 254)] : [] });
             foreach (var p in state.Game.Allies.Concat(state.Game.Enemies)) p.Party = Demo.GameParties.GetValueOrDefault(p.ChampionId);
             Publish(state);
@@ -902,7 +902,7 @@ public sealed class Engine : IDisposable
         if (res?.IsSuccessStatusCode != true) return $"O cliente recusou a build ({(int?)res?.StatusCode}).";
         if (dropped > 0) Log.Write($"Loja: {dropped} conjunto(s) AL antigo(s) apagado(s) para caber no limite do cliente.");
         shopBuild = (championId, position, Settings.Region, Settings.Tier);
-        shopItems = new ShopItems(coreIds, bootIds, lateIds, sitIds) { Reason = b.Reason };
+        shopItems = new ShopItems(coreIds, bootIds, lateIds, sitIds) { Reason = b.Reason, Starters = b.Starters.FirstOrDefault()?.Ids ?? [] };
         SaveShopBuild();
         Log.Write($"Build na loja: campeão {championId} {position}, {Settings.Region}/{Settings.Tier}, núcleo {string.Join(",", b.Core.FirstOrDefault()?.Ids ?? [])}{(b.Reason != null ? $" ({b.Reason})" : "")}");
         return "Build enviada para a loja do jogo.";
