@@ -75,7 +75,7 @@ public sealed class BuildAdvisor(MetaService meta)
 
         var notes = new List<string>();
 
-        var rated = new Dictionary<object, (double score, bool vs)>(ReferenceEqualityComparer.Instance);
+        var rated = new Dictionary<object, (double score, bool vs, double rate)>(ReferenceEqualityComparer.Instance);
         // Runas: confronto + geral; contra muito controle, fragmento de tenacidade no lugar do de vida
         var runes = Rank(general.Runes, vs?.Runes, r => $"{r.PrimaryStyle}:{string.Join(",", r.Primary)}|{r.SubStyle}:{string.Join(",", r.Secondary)}|{string.Join(",", r.Shards)}",
             r => (r.Play, r.WinRate), _ => 0, out _, out var runesVs, rated);
@@ -100,6 +100,7 @@ public sealed class BuildAdvisor(MetaService meta)
             if (!ReferenceEquals(runes[0], r0)) runesVs = rated[runes[0]].vs;
             if (!ReferenceEquals(core[0], c0Old)) { coreVs = rated[core[0]].vs; coreWhy = false; }
         }
+        runes = runes.Select(r => rated[r] is { vs: true } x ? r with { VsRate = x.rate } : r).ToList();
         if (need.Cc)
         {
             var changed = false;
@@ -156,7 +157,7 @@ public sealed class BuildAdvisor(MetaService meta)
     /// </summary>
     static List<T> Rank<T>(IReadOnlyList<T> gen, IReadOnlyList<T>? vs, Func<T, string> key, Func<T, (int play, double wr)> st,
         Func<T, double> team, out bool teamChanged, out bool usedVs,
-        Dictionary<object, (double score, bool vs)>? rated = null) where T : class
+        Dictionary<object, (double score, bool vs, double rate)>? rated = null) where T : class
     {
         // Amostra pequena contra o oponente (na lista toda ou em todas as opções): só a build geral
         if (vs != null && (vs.Sum(x => st(x).play) < MinVsGames || !vs.Any(x => st(x).play >= MinVsOption))) vs = null;
@@ -179,21 +180,22 @@ public sealed class BuildAdvisor(MetaService meta)
             gMap.TryGetValue(k, out var g);
             vMap.TryGetValue(k, out var v);
             if (v != null && st(v).play < MinVsOption) v = null;
-            if (g == null && v == null) return (item: (T?)null, score: 0.0, bonus: 0.0, common: false, vs: false);
+            if (g == null && v == null) return (item: (T?)null, score: 0.0, bonus: 0.0, common: false, vs: false, rate: 0.0);
             double gAdv = 0, gShare = 0, vShare = 0;
             if (g != null) { var (pl, wr) = st(g); gAdv = Smooth(wr, pl, gBase, KGen) - gBase; gShare = gTot > 0 ? (double)pl / gTot : 0; }
-            double score;
+            double score, rate = 0;
             if (vs is { Count: > 0 })
             {
                 // A taxa da opção contra o oponente parte da taxa geral dela, deslocada pela dificuldade do confronto
                 var prior = gBase + gAdv + (vBase - gBase);
                 double vAdv = prior - vBase;
                 if (v != null) { var (pl, wr) = st(v); vAdv = Smooth(wr, pl, prior, KVs) - vBase; vShare = vTot > 0 ? (double)pl / vTot : 0; }
+                rate = vBase + vAdv;
                 score = VsWeight * (vAdv + Pop * Math.Sqrt(vShare)) + (1 - VsWeight) * (gAdv + Pop * Math.Sqrt(gShare));
             }
             else score = gAdv + Pop * Math.Sqrt(gShare);
             var item = v ?? g!;
-            return (item: (T?)item, score, bonus: team(item), common: vShare >= MinVsShare || gShare >= MinGenShare, vs: v != null);
+            return (item: (T?)item, score, bonus: team(item), common: vShare >= MinVsShare || gShare >= MinGenShare, vs: v != null, rate);
         }).Where(x => x.item != null).ToList();
         // Nenhuma opção comum (lista curta demais): todas concorrem
         if (!scored.Any(x => x.common)) scored = scored.Select(x => x with { common = true }).ToList();
@@ -201,7 +203,7 @@ public sealed class BuildAdvisor(MetaService meta)
         var withTeam = scored.OrderByDescending(x => x.common).ThenByDescending(x => x.score + x.bonus).ToList();
         var noTeam = scored.OrderByDescending(x => x.common).ThenByDescending(x => x.score).FirstOrDefault().item;
         // Opção rara não puxa a escolha do estilo
-        if (rated != null) foreach (var x in withTeam) rated[x.item!] = (x.score + x.bonus - (x.common ? 0 : 1), x.vs);
+        if (rated != null) foreach (var x in withTeam) rated[x.item!] = (x.score + x.bonus - (x.common ? 0 : 1), x.vs, x.rate);
         teamChanged = withTeam.Count > 0 && !ReferenceEquals(withTeam[0].item, noTeam);
         usedVs = withTeam.Count > 0 && withTeam[0].vs;
         return withTeam.Select(x => x.item!).ToList();

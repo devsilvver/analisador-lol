@@ -46,6 +46,8 @@ public record ItemSet(int[] Ids, double WinRate, double PickRate, int Play)
 }
 public record RunePage(int PrimaryStyle, int SubStyle, int[] Primary, int[] Secondary, int[] Shards, double WinRate, double PickRate, int Play)
 {
+    /// <summary>Vitória estimada contra o oponente de rota, já descontada a amostra pequena; vazio se WinRate for o da build geral.</summary>
+    public double? VsRate { get; init; }
     /// <summary>"ap" ou "ad", só em campeão com as duas builds (ver BuildStyle).</summary>
     public string? Style { get; init; }
 }

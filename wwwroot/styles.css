@@ -258,6 +258,11 @@ input[type=range] { accent-color: var(--accent); width: 120px; }
 .ropt i { font-style: normal; font-size: 9.5px; font-weight: 700; color: var(--text3); }
 .ropt:hover { opacity: 1; }
 .ropt.on { opacity: 1; box-shadow: inset 0 0 0 1px var(--accent); }
+.ropt.best { opacity: 1; background: color-mix(in srgb, var(--good) 20%, var(--s2)); }
+.ropt { position: relative; white-space: nowrap; }
+.ropt.best::after { content: '★'; position: absolute; top: -5px; right: -2px; color: var(--good); font-size: 12px; line-height: 1; }
+.build .why { flex: none; }
+.rbest { font-size: 11.5px; line-height: 1.25; color: var(--text2); } .rbest b { color: var(--good); font-weight: 600; } .rbest.none { color: var(--text3); }
 .ri.r24 { width: 22px; height: 22px; } .ropt .ri.tree { width: 14px; height: 14px; }
 .prio { font-weight: 700; color: var(--accent2); font-size: 14px; letter-spacing: .04em; }
 .mus { display: flex; flex-wrap: wrap; column-gap: 5px; row-gap: 30px; max-height: 46px; overflow: hidden; }

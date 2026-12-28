@@ -808,9 +808,35 @@ function forPage(b, page) {
 const STYLE_NAME = { ap: 'magia (AP)', ad: 'dano físico (AD)' };
 /** Identifica a página de runas (mesmo formato do RuneKey no C#). */
 const runeSig = (r) => [...r.primary, ...r.secondary].join(',');
-/** As 3 opções de runas da seleção: runa principal, árvore secundária e vitórias; um clique escolhe (e importa, se for o seu campeão). */
-const runeOpts = (b, page) => b.runes.length < 2 ? '' : `<div class="ropts">${b.runes.slice(0, 3).map((r, i) => `<button class="ropt ${r === page ? 'on' : ''}" data-act="pickrunes" data-c="${b.championId}" data-p="${b.position}" data-k="${runeSig(r)}"
-    title="${i ? `Opção ${i + 1}` : 'Recomendada'}: ${esc(S.runes[r.primary[0]]?.name ?? '')} + ${esc(S.trees[r.subStyle]?.name ?? '')}&#10;${pct(r.winRate)} de vitórias em ${num(r.play)} jogos${r.style ? `&#10;Build de ${STYLE_NAME[r.style]}: os itens acompanham` : ''}">${runeImg(r.primary[0], 'r24')}${r.style ? `<i>${r.style.toUpperCase()}</i>` : treeImg(r.subStyle)}<span class="${r.play >= 50 ? wrCls(r.winRate) : 'muted'}">${pct(r.winRate, 0)}</span></button>`).join('')}</div>`;
+/** Entre as 3 opções, a melhor contra o rival. Diferença menor que 1 ponto é empate: fica a recomendada. */
+function bestRunes(list) {
+  const known = list.filter((r) => r.vsRate != null);
+  if (known.length < 2) return null;
+  const top = known.reduce((a, r) => (r.vsRate > a.vsRate ? r : a));
+  const page = list[0].vsRate != null && top.vsRate - list[0].vsRate < 0.01 ? list[0] : top;
+  return { page, tie: known.some((r) => r !== page && Math.abs(r.vsRate - page.vsRate) < 0.01) };
+}
+/** As 3 opções de runas da seleção, com a vitória contra o rival e a melhor marcada; um clique escolhe (e importa, se for o seu campeão). */
+function runeOpts(b, page, opp) {
+  if (b.runes.length < 2) return '';
+  const list = b.runes.slice(0, 3);
+  const vs = opp && list.some((r) => r.vsRate != null);
+  const best = vs ? bestRunes(list) : null;
+  const name = esc(cname(opp));
+  const rune = (r) => esc(S.runes[r.primary[0]]?.name ?? '');
+  const btn = (r, i) => {
+    const tip = [`${i ? `Opção ${i + 1}` : 'Recomendada'}: ${rune(r)} + ${esc(S.trees[r.subStyle]?.name ?? '')}`,
+      best?.page === r ? `Melhor das ${list.length} contra ${name}` : '',
+      vs && r.vsRate == null ? `Poucos jogos contra ${name}; ${pct(r.winRate)} de vitórias no geral`
+        : vs ? `${pct(r.vsRate)} de vitórias estimadas contra ${name} (${pct(r.winRate)} em ${num(r.play)} jogos)` : `${pct(r.winRate)} de vitórias em ${num(r.play)} jogos`,
+      r.style ? `Build de ${STYLE_NAME[r.style]}: os itens acompanham` : ''].filter(Boolean).join('&#10;');
+    const rate = vs ? r.vsRate : r.winRate;
+    return `<button class="ropt ${r === page ? 'on' : ''} ${best?.page === r ? 'best' : ''}" data-act="pickrunes" data-c="${b.championId}" data-p="${b.position}" data-k="${runeSig(r)}" title="${tip}">${runeImg(r.primary[0], 'r24')}${r.style ? `<i>${r.style.toUpperCase()}</i>` : treeImg(r.subStyle)}<span class="${rate != null && r.play >= 50 ? wrCls(rate) : 'muted'}">${rate != null ? pct(rate, 0) : '—'}</span></button>`;
+  };
+  const note = best ? `<div class="rbest"><b>Melhor contra ${name}:</b> ${rune(best.page)}${best.tie ? ' · quase empate' : ''}</div>`
+    : opp ? `<div class="rbest none">Poucos jogos contra ${name} para comparar</div>` : '';
+  return `<div class="ropts">${list.map(btn).join('')}</div>${note}`;
+}
 
 /** Resumo da build para a seleção de campeões: vitórias em destaque, depois runas, itens e habilidades. */
 function buildCompact(b, opts = {}) {
@@ -835,9 +861,9 @@ function buildCompact(b, opts = {}) {
       <div class="name">${esc(cname(b.championId))} ${tierBadge(b.tier)}</div>
       <div class="meta">${mode === 'classic' ? POS_NAME[b.position] : esc(MODE_NAME[mode])} · ${num(b.play)} jogos${vs ? ` · <span class="${wrCls(vs.winRate)}">vs ${esc(cname(vs.championId))} ${pct(vs.winRate)}</span>` : ''}</div></div>
       ${hero}</div>
-    ${b.reason ? `<div class="why" title="${esc(b.reason)}&#10;Runas e itens escolhidos primeiro pelo confronto de rota, depois ajustados ao time inimigo">${esc(b.reason)}</div>` : ''}
+    ${b.reason && !(opts.opp && b.runes.length > 1 && b.vsChampionId && b.coreVsChampionId && !b.reason.includes(' · ')) ? `<div class="why" title="${esc(b.reason)}&#10;Runas e itens escolhidos primeiro pelo confronto de rota, depois ajustados ao time inimigo">${esc(b.reason)}</div>` : ''}
     <div class="kv" style="--r:${kvRows}">
-      ${page ? `<span class="lbl">Runas</span><div class="val rcol">${runeOpts(b, page)}${runesRow(page)}</div>` : ''}
+      ${page ? `<span class="lbl">Runas</span><div class="val rcol">${runeOpts(b, page, opts.opp)}${runesRow(page)}</div>` : ''}
       <span class="lbl">Núcleo</span><div class="val items">${(b.core[0]?.ids ?? []).map((id, i) => (i ? '<span class="arrow">›</span>' : '') + itemImg(id, 'i32')).join('')}</div>
       ${b.starters[0] ? `<span class="lbl">Início</span><div class="val items">${b.starters[0].ids.map((id) => itemImg(id, 'i24')).join('')}
         ${b.boots.length ? `<span class="lbl" style="margin:0 2px 0 10px">Botas</span>${b.boots.slice(0, 2).map((x) => itemImg(x.ids[0], 'i24')).join('')}` : ''}</div>` : ''}
