@@ -41,8 +41,19 @@ public record ItemSet(int[] Ids, double WinRate, double PickRate, int Play)
 {
     /// <summary>Arena: posição média de quem comprou.</summary>
     public double? AvgPlace { get; init; }
+    /// <summary>"ap" ou "ad", só em campeão com as duas builds (ver BuildStyle).</summary>
+    public string? Style { get; init; }
 }
-public record RunePage(int PrimaryStyle, int SubStyle, int[] Primary, int[] Secondary, int[] Shards, double WinRate, double PickRate, int Play);
+public record RunePage(int PrimaryStyle, int SubStyle, int[] Primary, int[] Secondary, int[] Shards, double WinRate, double PickRate, int Play)
+{
+    /// <summary>"ap" ou "ad", só em campeão com as duas builds (ver BuildStyle).</summary>
+    public string? Style { get; init; }
+}
+public static class RuneKey
+{
+    /// <summary>Identifica a página pelas runas (sem os fragmentos, que mudam conforme o time inimigo). A tela usa o mesmo formato.</summary>
+    public static string Of(RunePage p) => string.Join(",", p.Primary.Concat(p.Secondary));
+}
 public record SkillOrder(string[] Order, string[] Priority, double WinRate, double PickRate, int Play);
 /// <summary>Confronto do ponto de vista do campeão dono da build.</summary>
 public record Matchup(int ChampionId, int Play, double WinRate);

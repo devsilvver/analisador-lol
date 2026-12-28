@@ -320,7 +320,7 @@ public sealed partial class MetaService : IDisposable
     /// </summary>
     public async Task<ChampionBuild?> GetBuildAsync(int championId, string position, string region, string tier)
     {
-        var b = await GetBuildRawAsync(championId, position, region, tier);
+        var b = BuildStyle.General(Items, await GetBuildRawAsync(championId, position, region, tier));
         if (b == null) return null;
         var t = (await GetTierListAsync(region, tier))?.FirstOrDefault(e => e.ChampionId == championId && e.Position == position);
         return t == null || t.Play <= b.Play ? b
@@ -378,15 +378,15 @@ public sealed partial class MetaService : IDisposable
                 .Where(x => x.ChampionId > 0 && x.Play > 0).ToList());
 
     /// <summary>Build de um campeão num modo sem rotas.</summary>
-    public Task<ChampionBuild?> GetModeBuildAsync(int championId, string mode, string region)
+    public async Task<ChampionBuild?> GetModeBuildAsync(int championId, string mode, string region)
     {
         var m = AnalisadorLoL.Mode.OpGg(mode);
         var url = mode == AnalisadorLoL.Mode.Arena ? $"{OpGg}/{region}/champions/arena/{championId}" : $"{OpGg}/{region}/champions/{m}/{championId}/none";
-        return Cached($"modebuild_{region}_{mode}_{championId}", url, node =>
+        return BuildStyle.General(Items, await Cached($"modebuild_{region}_{mode}_{championId}", url, node =>
         {
             var d = node["data"]!;
             return ParseBuild(d, d["summary"]?["average_stats"], championId, mode.ToUpperInvariant(), mode);
-        });
+        }));
     }
 
     ChampionBuild ParseBuild(JsonNode d, JsonNode? posStats, int championId, string position, string mode)

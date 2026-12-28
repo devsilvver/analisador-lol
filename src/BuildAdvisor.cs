@@ -75,9 +75,31 @@ public sealed class BuildAdvisor(MetaService meta)
 
         var notes = new List<string>();
 
+        var rated = new Dictionary<object, (double score, bool vs)>(ReferenceEqualityComparer.Instance);
         // Runas: confronto + geral; contra muito controle, fragmento de tenacidade no lugar do de vida
         var runes = Rank(general.Runes, vs?.Runes, r => $"{r.PrimaryStyle}:{string.Join(",", r.Primary)}|{r.SubStyle}:{string.Join(",", r.Secondary)}|{string.Join(",", r.Shards)}",
-            r => (r.Play, r.WinRate), _ => 0, out _, out var runesVs);
+            r => (r.Play, r.WinRate), _ => 0, out _, out var runesVs, rated);
+        var core = Rank(general.Core, vs?.Core, s => string.Join(",", s.Ids), s => (s.Play, s.WinRate),
+            s => Math.Min(TeamCoreMax, TeamCore * s.Ids.Sum(id => ItemPoints(id, need))), out var coreWhy, out var coreVs, rated);
+        // Campeão com duas builds (magia e dano físico): escolhe o estilo pela melhor dupla runas + itens, nunca uma metade de cada
+        string? style = null;
+        var both = BuildStyle.Tag(meta.Items, general with { Runes = runes.ToArray(), Core = core.ToArray() }, general);
+        if (both.Runes.Any(r => r.Style != null))
+        {
+            double Best<T>(IReadOnlyList<T> raw, IReadOnlyList<string?> styles, string want) =>
+                raw.Where((_, i) => styles[i] == want).Select(x => rated[x!].score).DefaultIfEmpty(-9).Max();
+            var rs = both.Runes.Select(r => r.Style).ToList();
+            var cs = both.Core.Select(c => c.Style).ToList();
+            style = new[] { BuildStyle.Ap, BuildStyle.Ad }.MaxBy(w => Best(runes, rs, w) + Best(core, cs, w))!;
+            List<T> First<T>(List<T> l, List<string?> st) => l.Select((x, i) => (x, i)).OrderBy(x => st[x.i] == style ? 0 : 1).Select(x => x.x).ToList();
+            var (r0, c0Old) = (runes[0], core[0]);
+            // As demais páginas seguem na ordem delas: a outra opção de estilo continua disponível
+            var lead = First(runes, rs)[0];
+            runes = runes.OrderBy(r => ReferenceEquals(r, lead) ? 0 : 1).ToList();
+            core = First(core, cs);
+            if (!ReferenceEquals(runes[0], r0)) runesVs = rated[runes[0]].vs;
+            if (!ReferenceEquals(core[0], c0Old)) { coreVs = rated[core[0]].vs; coreWhy = false; }
+        }
         if (need.Cc)
         {
             var changed = false;
@@ -93,8 +115,6 @@ public sealed class BuildAdvisor(MetaService meta)
 
         var boots = Rank(general.Boots, vs?.Boots, s => s.Ids.FirstOrDefault().ToString(), s => (s.Play, s.WinRate),
             s => Math.Min(TeamBootsMax, TeamBoots * ItemPoints(s.Ids.FirstOrDefault(), need, boots: true)), out var bootsWhy, out _);
-        var core = Rank(general.Core, vs?.Core, s => string.Join(",", s.Ids), s => (s.Play, s.WinRate),
-            s => Math.Min(TeamCoreMax, TeamCore * s.Ids.Sum(id => ItemPoints(id, need))), out var coreWhy, out var coreVs);
         var late = Rank(general.Late, vs?.Late, s => s.Ids.FirstOrDefault().ToString(), s => (s.Play, s.WinRate),
             s => Math.Min(TeamLateMax, TeamLate * ItemPoints(s.Ids.FirstOrDefault(), need)), out var lateWhy, out _);
         var starters = Rank(general.Starters, vs?.Starters, s => string.Join(",", s.Ids), s => (s.Play, s.WinRate), _ => 0, out _, out _);
@@ -117,12 +137,13 @@ public sealed class BuildAdvisor(MetaService meta)
         else if (oppId > 0) parts.Add($"Poucos jogos contra {ChampName(oppId)}: build geral");
         if (notes.Count > 0) parts.Add(parts.Count == 0 ? "Ajustada ao time: " + string.Join(", ", notes.Take(2)) : string.Join(", ", notes.Take(2)));
 
-        return general with
+        var result = general with
         {
-            Runes = runes.ToArray(), Boots = boots.ToArray(), Core = core.ToArray(), Late = late.ToArray(), Starters = starters.ToArray(),
+            Runes = BuildStyle.Options(meta.Items, runes, general), Boots = boots.ToArray(), Core = core.ToArray(), Late = late.ToArray(), Starters = starters.ToArray(),
             Reason = parts.Count > 0 ? string.Join(" · ", parts) : null,
             VsChampionId = runesVs ? oppId : 0, CoreVsChampionId = coreVs ? oppId : 0,
         };
+        return BuildStyle.Order(BuildStyle.Tag(meta.Items, result, general), style);
     }
 
     static double Smooth(double wr, int play, double prior, int k) => (wr * play + prior * k) / (play + k);
@@ -134,7 +155,8 @@ public sealed class BuildAdvisor(MetaService meta)
     /// <paramref name="teamChanged"/>: o bônus do time trocou a 1ª opção. A opção devolvida traz os números do confronto quando houver.
     /// </summary>
     static List<T> Rank<T>(IReadOnlyList<T> gen, IReadOnlyList<T>? vs, Func<T, string> key, Func<T, (int play, double wr)> st,
-        Func<T, double> team, out bool teamChanged, out bool usedVs) where T : class
+        Func<T, double> team, out bool teamChanged, out bool usedVs,
+        Dictionary<object, (double score, bool vs)>? rated = null) where T : class
     {
         // Amostra pequena contra o oponente (na lista toda ou em todas as opções): só a build geral
         if (vs != null && (vs.Sum(x => st(x).play) < MinVsGames || !vs.Any(x => st(x).play >= MinVsOption))) vs = null;
@@ -178,6 +200,8 @@ public sealed class BuildAdvisor(MetaService meta)
 
         var withTeam = scored.OrderByDescending(x => x.common).ThenByDescending(x => x.score + x.bonus).ToList();
         var noTeam = scored.OrderByDescending(x => x.common).ThenByDescending(x => x.score).FirstOrDefault().item;
+        // Opção rara não puxa a escolha do estilo
+        if (rated != null) foreach (var x in withTeam) rated[x.item!] = (x.score + x.bonus - (x.common ? 0 : 1), x.vs);
         teamChanged = withTeam.Count > 0 && !ReferenceEquals(withTeam[0].item, noTeam);
         usedVs = withTeam.Count > 0 && withTeam[0].vs;
         return withTeam.Select(x => x.item!).ToList();

@@ -123,6 +123,9 @@ public static class Situational
         var result = new List<SituationalItem>();
         if (!meta.Champions.TryGetValue(me.ChampionId, out var mine)) return (threats, result);
         var profile = ProfileOf(mine, me.Position);
+        // Campeão com duas builds: vale o estilo da build em uso, não o que o campeão costuma ser
+        if (profile is (Profile.Ap or Profile.Ad or Profile.Adc) && build?.Core.FirstOrDefault()?.Style is { } style)
+            profile = style == BuildStyle.Ap ? Profile.Ap : profile == Profile.Ap ? Profile.Ad : profile;
         var owned = me.Items.ToHashSet();
         var popular = new HashSet<int>((build?.Late ?? []).Concat(build?.Core ?? []).Concat(build?.Boots ?? []).SelectMany(s => s.Ids));
         bool hasBoots = me.Items.Any(id => meta.Items.TryGetValue(id, out var it) && it.Tags.Contains("Boots") && it.Gold > 300);

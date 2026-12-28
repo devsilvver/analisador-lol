@@ -252,6 +252,13 @@ input[type=range] { accent-color: var(--accent); width: 120px; }
 .kv .val { display: flex; gap: 6px; align-items: center; min-width: 0; flex-wrap: wrap; }
 .runes { display: flex; gap: 4px; align-items: center; }
 .runes .sep { width: 1px; height: 18px; background: var(--line2); margin: 0 5px; }
+.val.rcol { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 5px; }
+.ropts { display: flex; gap: 4px; width: 100%; }
+.ropt { flex: 0 1 86px; min-width: 0; display: flex; gap: 3px; align-items: center; justify-content: center; padding: 2px; border: 0; border-radius: 8px; background: var(--s2); color: var(--text2); font-size: 11.5px; font-weight: 600; opacity: .7; }
+.ropt i { font-style: normal; font-size: 9.5px; font-weight: 700; color: var(--text3); }
+.ropt:hover { opacity: 1; }
+.ropt.on { opacity: 1; box-shadow: inset 0 0 0 1px var(--accent); }
+.ri.r24 { width: 22px; height: 22px; } .ropt .ri.tree { width: 14px; height: 14px; }
 .prio { font-weight: 700; color: var(--accent2); font-size: 14px; letter-spacing: .04em; }
 .mus { display: flex; flex-wrap: wrap; column-gap: 5px; row-gap: 30px; max-height: 46px; overflow: hidden; }
 .mu { display: flex; flex-direction: column; align-items: center; font-size: 10.5px; font-weight: 600; width: 32px; line-height: 1.2; }

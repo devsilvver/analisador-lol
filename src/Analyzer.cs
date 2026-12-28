@@ -791,6 +791,9 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
             // Contra o oponente de rota e o time inimigo (com os itens que eles já compraram)
             var build = await advisor.GetAsync(meP.ChampionId, meP.Position, view.BuildRegion, view.BuildTier,
                 view.LaneOpponent?.ChampionId ?? 0, 1, view.Enemies);
+            // Mesmo estilo (magia ou dano físico) dos itens que foram para a loja, inclusive se você trocar o rival
+            if (build != null && build.Runes.FirstOrDefault()?.Style is { } auto)
+                build = BuildStyle.For(build, (input.ShopBuild?.Champ == meP.ChampionId && input.ShopItems is { Core.Length: > 0 } sent ? BuildStyle.Of(meta.Items, sent.Core) : null) ?? auto);
             // Com a build na loja, o motivo mostrado é o da build enviada (o jogo só lê a loja ao carregar)
             if (build != null && shop != null) build = build with { Reason = input.ShopItems?.Reason };
             view.Build = build;

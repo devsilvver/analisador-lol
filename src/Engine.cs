@@ -85,6 +85,8 @@ public sealed class Engine : IDisposable
         return list;
     }
     string? manualPosition;
+    readonly Dictionary<int, RunePage> runePicks = []; // página escolhida por você nesta seleção, por campeão
+    readonly SemaphoreSlim runeGate = new(1, 1);
     string autoRunesKey = "", autoSetKey = "", autoSpellsKey = "";
     int spellTries;
     (int Champ, string Pos, string Region, string Tier)? shopBuild;
@@ -243,7 +245,7 @@ public sealed class Engine : IDisposable
         if (phase != lastPhase)
         {
             profileAt = DateTime.MinValue; // fim de partida etc.: perfil e histórico atualizados
-            if (phase == "ChampSelect") { manualPosition = null; manualOpponentCell = null; manualGameOpponent = 0; autoRunesKey = autoSetKey = autoSpellsKey = ""; spellTries = 0; knownPositions = []; ResetParties(); arenaOrder = []; arenaOrderGame = 0; }
+            if (phase == "ChampSelect") { lock (runePicks) runePicks.Clear(); manualPosition = null; manualOpponentCell = null; manualGameOpponent = 0; autoRunesKey = autoSetKey = autoSpellsKey = ""; spellTries = 0; knownPositions = []; ResetParties(); arenaOrder = []; arenaOrderGame = 0; }
             if (phase is "ChampSelect" or "GameStart" or "InProgress" or "Reconnect") await RefreshMode();
             else if (phase is "None" or "Lobby" or "Desconectado") currentMode = Mode.Classic;
             else lastEnemies = [];
@@ -703,10 +705,14 @@ public sealed class Engine : IDisposable
         var notes = new List<string>();
         // As runas seguem o oponente de rota: se ele aparecer ou mudar, a página "AL" é refeita
         var runesKey = v.Mode == Mode.Classic ? key + "|vs" + BuildAdvisor.Ctx(v).Split('|')[0] : key;
+        // Você escolheu outra página: vale a sua, mesmo que o oponente mude depois
+        RunePage? picked;
+        lock (runePicks) picked = runePicks.GetValueOrDefault(v.MyChampionId);
+        if (picked != null) runesKey = key + "|" + RuneKey.Of(picked);
         if (Settings.AutoRunes && runesKey != autoRunesKey && Mode.HasRunes(v.Mode))
         {
             autoRunesKey = runesKey;
-            var r = await ImportRunes(v.MyChampionId, pos, 0);
+            var r = await ImportRunes(v.MyChampionId, pos, picked);
             if (r.StartsWith("Sem dados")) autoRunesKey = ""; // dados ainda não chegaram: tenta de novo
             else notes.Add(r);
         }
@@ -719,7 +725,7 @@ public sealed class Engine : IDisposable
             else { spellTries = 0; notes.Add(r); }
         }
         // A build é reenviada sempre que um inimigo novo aparece: o bloco de situacionais acompanha o time adversário.
-        var setKey = key + "|" + (v.Mode == Mode.Classic ? BuildAdvisor.Ctx(v) : string.Join(",", v.Enemies.Where(e => e.ChampionId > 0).Select(e => e.ChampionId).Order()));
+        var setKey = key + "|" + (v.Mode == Mode.Classic ? BuildAdvisor.Ctx(v) : string.Join(",", v.Enemies.Where(e => e.ChampionId > 0).Select(e => e.ChampionId).Order())) + "|" + picked?.Style;
         if (Settings.AutoItemSet && setKey != autoSetKey)
         {
             var first = !autoSetKey.StartsWith(key + "|");
@@ -735,6 +741,7 @@ public sealed class Engine : IDisposable
         }
     }
 
+    string RuneName(int id) => meta.Runes.TryGetValue(id, out var r) ? r.Name : "runas";
     string ChampName(int id) => meta.Champions.TryGetValue(id, out var c) ? c.Name : "Campeão";
     static string PosName(string pos) => ModeOfPos(pos) is { } m ? Mode.Name(m)
         : pos switch { Pos.Top => "Topo", Pos.Jungle => "Selva", Pos.Mid => "Meio", Pos.Adc => "Atirador", _ => "Suporte" };
@@ -778,12 +785,35 @@ public sealed class Engine : IDisposable
         "diamond_plus" => "Diam+", "master_plus" => "Mestre+", "challenger" => "Desaf.", _ => t,
     };
 
-    public async Task<string> ImportRunes(int championId, string position, int index)
+    /// <summary>
+    /// Escolha de uma das páginas de runas. Do seu campeão (ou pedida nos Detalhes): importa na hora. De uma sugestão ainda
+    /// não escolhida: fica guardada e é a importada quando você confirmar o campeão.
+    /// </summary>
+    public async Task<string> PickRunes(int championId, string position, string key, bool import)
+    {
+        var page = (await BuildFor(championId, position))?.Runes.FirstOrDefault(r => RuneKey.Of(r) == key);
+        if (page == null) return "Essa página de runas não está mais disponível.";
+        var select = Phase == "ChampSelect" ? lastSelect : null;
+        if (select != null) lock (runePicks) runePicks[championId] = page;
+        var mine = select?.MyChampionId == championId;
+        if (!import && !mine) return Settings.AutoRunes ? $"Runas guardadas: serão importadas se você confirmar {ChampName(championId)}." : "";
+        if (mine) autoRunesKey = $"{championId}-{position}-{Settings.Region}-{Settings.Tier}|{key}"; // a automática não precisa repetir
+        return await ImportRunes(championId, position, page);
+    }
+
+    async Task<string> ImportRunes(int championId, string position, RunePage? chosen)
+    {
+        await runeGate.WaitAsync();
+        try { return await ImportRunesCore(championId, position, chosen); }
+        finally { runeGate.Release(); }
+    }
+
+    async Task<string> ImportRunesCore(int championId, string position, RunePage? chosen)
     {
         if (DemoActive) return "No modo demonstração nada é enviado ao cliente.";
         if (ModeOfPos(position) == Mode.Arena) return "A Arena não usa runas.";
         var build = await BuildFor(championId, position);
-        var page = build?.Runes.ElementAtOrDefault(index);
+        var page = chosen ?? build?.Runes.FirstOrDefault();
         if (page == null) return "Sem dados de runas para este campeão.";
         if (!lcu.EnsureCredentials()) return "Cliente do LoL não encontrado.";
 
@@ -812,7 +842,7 @@ public sealed class Engine : IDisposable
             ["current"] = true,
         };
         using var res = await lcu.SendAsync(HttpMethod.Post, "/lol-perks/v1/pages", body);
-        return res?.IsSuccessStatusCode == true ? (build!.VsChampionId > 0 ? $"Runas contra {ChampName(build.VsChampionId)} importadas para o cliente." : "Runas importadas para o cliente.")
+        return res?.IsSuccessStatusCode == true ? (chosen != null ? $"Runas que você escolheu importadas ({RuneName(page.Primary[0])})." : build!.VsChampionId > 0 ? $"Runas contra {ChampName(build.VsChampionId)} importadas para o cliente." : "Runas importadas para o cliente.")
             : $"O cliente recusou as runas ({(int?)res?.StatusCode}).";
     }
 
@@ -847,6 +877,10 @@ public sealed class Engine : IDisposable
         if (DemoActive) return "No modo demonstração nada é enviado ao cliente.";
         var b = await BuildFor(championId, position);
         if (b == null) return "Sem dados de build para este campeão.";
+        // Os itens acompanham a página de runas em uso (a que você escolheu ou a recomendada)
+        RunePage? picked;
+        lock (runePicks) picked = runePicks.GetValueOrDefault(championId);
+        b = BuildStyle.For(b, picked?.Style ?? b.Runes.FirstOrDefault()?.Style);
         var mode = ModeOfPos(position) ?? Mode.Classic;
         if (!lcu.EnsureCredentials() || summonerId == 0) return "Cliente do LoL não encontrado.";
 

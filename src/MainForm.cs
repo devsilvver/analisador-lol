@@ -238,7 +238,7 @@ public sealed class MainForm : Form
                 if (Str("ctx") is { Length: > 0 }) return await engine.BuildFor(champ, pos);
                 return await meta.GetBuildAsync(champ, pos, s.Region, s.Tier);
             }
-            case "importRunes": return await engine.ImportRunes(Int("championId"), Engine.NormalizePos(Str("position")), Int("index"));
+            case "pickRunes": return await engine.PickRunes(Int("championId"), Engine.NormalizePos(Str("position")), Str("key") ?? "", p?["import"]?.GetValue<bool>() == true);
             case "importItemSet": return await engine.ImportItemSet(Int("championId"), Engine.NormalizePos(Str("position")));
             case "applySpells": return await engine.ApplySpells(Int("championId"), Engine.NormalizePos(Str("position")), Int("index"));
             case "benchSwap": return await engine.SwapBench(Int("championId"));

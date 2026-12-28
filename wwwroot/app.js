@@ -9,7 +9,7 @@ const S = {
   tier: null, tierPos: 'TOP',
   query: '', champSel: null, champPos: null, champMode: 'classic',
   tierMode: 'classic', modeTier: {}, augments: {},
-  modal: null, runeIdx: 0,
+  modal: null, runeIdx: 0, runePick: {},
   openMatch: null, md: {}, // partida aberta no perfil e detalhes já lidos (por gameId)
   builds: {}, loading: {},
 };
@@ -298,7 +298,7 @@ document.getElementById('nav').addEventListener('click', (e) => {
 function autoTab() {
   const live = !!(S.state?.champSelect || S.state?.game);
   if (live && !S.wasLive) { S.wasLive = true; if (S.page !== 'live') go('live'); }
-  else if (!live && S.wasLive) { S.wasLive = false; S.csPrev = null; if (S.page === 'live') go('profile'); }
+  else if (!live && S.wasLive) { S.wasLive = false; S.csPrev = null; S.runePick = {}; if (S.page === 'live') go('profile'); }
 }
 
 function go(page) {
@@ -798,12 +798,27 @@ function augmentsHtml(b, perGroup = 5, layout = '') {
 const runesRow = (page, big = false) => page ? `<div class="runes">${runeImg(page.primary[0], 'key')}${page.primary.slice(1).map((id) => runeImg(id, big ? 'r28' : '')).join('')}
   <span class="sep"></span>${page.secondary.map((id) => runeImg(id, big ? 'r28' : '')).join('')}</div>` : '';
 
+/** Campeão com build de magia e de dano físico: mostra só os itens que combinam com a página de runas (mesma regra do BuildStyle no C#). */
+function forPage(b, page) {
+  const st = page?.style;
+  if (!st) return b;
+  const only = (l) => { const ok = l.filter((x) => !x.style || x.style === st); return ok.length ? ok : l; };
+  return { ...b, core: only(b.core).sort((x, y) => (x.style === st ? 0 : 1) - (y.style === st ? 0 : 1)), boots: only(b.boots), late: only(b.late), starters: only(b.starters) };
+}
+const STYLE_NAME = { ap: 'magia (AP)', ad: 'dano físico (AD)' };
+/** Identifica a página de runas (mesmo formato do RuneKey no C#). */
+const runeSig = (r) => [...r.primary, ...r.secondary].join(',');
+/** As 3 opções de runas da seleção: runa principal, árvore secundária e vitórias; um clique escolhe (e importa, se for o seu campeão). */
+const runeOpts = (b, page) => b.runes.length < 2 ? '' : `<div class="ropts">${b.runes.slice(0, 3).map((r, i) => `<button class="ropt ${r === page ? 'on' : ''}" data-act="pickrunes" data-c="${b.championId}" data-p="${b.position}" data-k="${runeSig(r)}"
+    title="${i ? `Opção ${i + 1}` : 'Recomendada'}: ${esc(S.runes[r.primary[0]]?.name ?? '')} + ${esc(S.trees[r.subStyle]?.name ?? '')}&#10;${pct(r.winRate)} de vitórias em ${num(r.play)} jogos${r.style ? `&#10;Build de ${STYLE_NAME[r.style]}: os itens acompanham` : ''}">${runeImg(r.primary[0], 'r24')}${r.style ? `<i>${r.style.toUpperCase()}</i>` : treeImg(r.subStyle)}<span class="${r.play >= 50 ? wrCls(r.winRate) : 'muted'}">${pct(r.winRate, 0)}</span></button>`).join('')}</div>`;
+
 /** Resumo da build para a seleção de campeões: vitórias em destaque, depois runas, itens e habilidades. */
 function buildCompact(b, opts = {}) {
   const mode = b.mode ?? 'classic';
   const isArena = mode === 'arena';
+  const page = b.runes.find((r) => runeSig(r) === S.runePick[b.championId]) ?? b.runes[0];
+  b = forPage(b, page);
   const late = b.late.filter((l) => !b.core[0]?.ids.includes(l.ids[0]) && !(S.items[l.ids[0]]?.into?.length)).slice(0, 6);
-  const page = b.runes[Math.min(S.runeIdx, b.runes.length - 1)] ?? b.runes[0];
   const skill = b.skills[0];
   const known = (b.counters ?? []).filter((m) => m.play >= 100);
   const strong = [...known].sort((x, y) => y.winRate - x.winRate).slice(0, 6);
@@ -812,7 +827,7 @@ function buildCompact(b, opts = {}) {
   const mus = (list) => `<div class="val mus">${list.map((m) => `<div class="mu click" data-act="champ" data-c="${m.championId}" data-p="${b.position}" title="${esc(cname(m.championId))}: ${pct(m.winRate)} em ${num(m.play)} jogos">${champImg(m.championId, 'c28')}<span class="${wrCls(m.winRate)}">${pct(m.winRate, 0)}</span></div>`).join('')}</div>`;
   const hero = isArena && b.avgPlace ? kpi(dec(b.avgPlace, 2) + 'º', 'posição média', '', 'l') : kpi(pct(b.winRate), 'vitórias', wrCls(b.winRate), 'l');
   // Linhas da tabela: o espaço que sobra no cartão é dividido entre elas, até um limite (poucas linhas não ficam soltas)
-  const kvRows = [page, true, b.starters[0], late.length, true, strong.length, weak.length].filter(Boolean).length;
+  const kvRows = [page, b.runes.length > 1, true, b.starters[0], late.length, true, strong.length, weak.length].filter(Boolean).length;
   const withSkills = !isArena && skill?.order?.length && (opts.skills || kvRows <= 5);
   // Arena: prismáticos que cabem embaixo da tabela
   const prisms = isArena ? Math.max(3, Math.min(8, Math.floor((VH() - 270 - kvRows * 44) / 46))) : 0;
@@ -822,7 +837,7 @@ function buildCompact(b, opts = {}) {
       ${hero}</div>
     ${b.reason ? `<div class="why" title="${esc(b.reason)}&#10;Runas e itens escolhidos primeiro pelo confronto de rota, depois ajustados ao time inimigo">${esc(b.reason)}</div>` : ''}
     <div class="kv" style="--r:${kvRows}">
-      ${page ? `<span class="lbl">Runas</span><div class="val">${runesRow(page)}</div>` : ''}
+      ${page ? `<span class="lbl">Runas</span><div class="val rcol">${runeOpts(b, page)}${runesRow(page)}</div>` : ''}
       <span class="lbl">Núcleo</span><div class="val items">${(b.core[0]?.ids ?? []).map((id, i) => (i ? '<span class="arrow">›</span>' : '') + itemImg(id, 'i32')).join('')}</div>
       ${b.starters[0] ? `<span class="lbl">Início</span><div class="val items">${b.starters[0].ids.map((id) => itemImg(id, 'i24')).join('')}
         ${b.boots.length ? `<span class="lbl" style="margin:0 2px 0 10px">Botas</span>${b.boots.slice(0, 2).map((x) => itemImg(x.ids[0], 'i24')).join('')}` : ''}</div>` : ''}
@@ -842,6 +857,7 @@ function renderBuild(b, opts = {}) {
   const mode = b.mode ?? 'classic';
   const isArena = mode === 'arena';
   const page = b.runes[Math.min(S.runeIdx, b.runes.length - 1)] ?? b.runes[0];
+  b = forPage(b, page);
   const sets = (arr, n) => arr.slice(0, n).map((s) => `<div class="bset"><div class="items">${s.ids.map((id, i) => (i ? '<span class="arrow">›</span>' : '') + itemImg(id, 'i32')).join('')}</div>
     <div class="meta"><b class="${wrCls(s.winRate)}">${pct(s.winRate)}</b><br>${pct(s.pickRate, 0)} escolha</div></div>`).join('');
   const known = b.counters.filter((m) => m.play >= 100).sort((a, z) => z.winRate - a.winRate);
@@ -880,7 +896,7 @@ function renderBuild(b, opts = {}) {
   ${b.augments?.length ? `<div class="h3">Aprimoramentos recomendados</div>${augmentsHtml(b)}` : ''}
   ${prismaticHtml(b)}
   ${opts.actions ? `<div class="actions">
-    ${b.runes?.length ? `<button class="btn pri" data-act="runes" data-c="${b.championId}" data-p="${b.position}">Importar runas</button>` : ''}
+    ${b.runes?.length ? `<button class="btn pri" data-act="runes" data-c="${b.championId}" data-p="${b.position}" data-k="${runeSig(page)}">Importar runas</button>` : ''}
     <button class="btn" data-act="itemset" data-c="${b.championId}" data-p="${b.position}">Enviar build para a loja</button>
     ${opts.spellsAllowed ? `<button class="btn" data-act="spells" data-c="${b.championId}" data-p="${b.position}">Aplicar feitiços</button>` : ''}
     <button class="btn ghost" data-act="opgg" data-c="${b.championId}" data-p="${b.position}" data-m="${mode}">Abrir no op.gg</button></div>` : ''}`;
@@ -1264,7 +1280,14 @@ document.addEventListener('click', async (e) => {
     case 'mpos': S.modal.pos = v; S.runeIdx = 0; renderModal(); break;
     case 'closemodal': closeModal(); break;
     case 'runeidx': S.runeIdx = Number(v); if (el.closest('#modal')) renderModal(); else renderPage(); break;
-    case 'runes': toast(await call('importRunes', { championId: c, position: p, index: S.runeIdx })); break;
+    case 'runes': S.runePick[c] = el.dataset.k; toast(await call('pickRunes', { championId: c, position: p, key: el.dataset.k, import: true })); renderPage(); break;
+    case 'pickrunes': {
+      S.runePick[c] = el.dataset.k;
+      renderPage();
+      const msg = await call('pickRunes', { championId: c, position: p, key: el.dataset.k, import: false });
+      if (msg) toast(msg);
+      break;
+    }
     case 'itemset': toast(await call('importItemSet', { championId: c, position: p })); break;
     case 'spells': toast(await call('applySpells', { championId: c, position: p, index: 0 })); break;
     case 'opgg': {
