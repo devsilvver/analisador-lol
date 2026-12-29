@@ -230,6 +230,10 @@ public class ChampSelectView
     public List<SynergyPick> MySynergy { get; set; } = [];
     public Matchup? MyMatchup { get; set; }
     public ChampionBuild? MyBuild { get; set; }
+    /// <summary>Seu campeão está confirmado: no lugar das sugestões entram os itens contra o time inimigo e as ameaças dele.</summary>
+    public bool Done { get; set; }
+    public ThreatInfo? Threats { get; set; }
+    public List<SituationalItem> Situational { get; set; } = [];
     /// <summary>Contexto da build ajustada (oponente de rota + inimigos): a tela pede de novo a prévia quando ele muda.</summary>
     public string BuildCtx { get; set; } = "";
     public DamageSplit? AllyDamage { get; set; }

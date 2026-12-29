@@ -65,6 +65,7 @@ window.chrome.webview.addEventListener('message', (e) => {
   if (m.event === 'state') {
     S.state = m.data;
     renderStatus();
+    renderUpdateAsk();
     autoTab();
     if (S.page === 'live' || S.page === 'profile') renderPage();
     return;
@@ -323,6 +324,7 @@ function renderStatus() {
 /** Botão no pé da barra lateral (só no app instalado): um clique procura versão nova e, se houver, baixa, instala e reabre. */
 function renderUpdate(u) {
   S.update = u;
+  renderUpdateAsk();
   const b = $('#upd');
   b.hidden = !u;
   if (!u) return;
@@ -332,6 +334,25 @@ function renderUpdate(u) {
   b.title = !u.version ? `Versão ${S.version}. Clique para procurar atualização.` : busy ? `Versão ${u.version}: ${u.status || 'preparando'}` : `Nova versão ${u.version} disponível. Clique para atualizar: leva menos de um minuto e o programa reabre sozinho.`;
   b.innerHTML = `<svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>${esc(busy ? (u.status || 'Preparando') : u.status === 'Falhou' ? 'Tentar de novo' : 'Atualizar')}</span>`;
 }
+/** Pergunta "atualizar agora?" no meio da tela. Nunca durante fila, seleção ou partida: espera acabar. */
+function renderUpdateAsk() {
+  const el = $('#updask');
+  const u = S.update;
+  const busy = ['Matchmaking', 'ReadyCheck', 'ChampSelect', 'GameStart', 'InProgress', 'Reconnect'].includes(S.state?.client?.phase);
+  const show = !!u?.ask && !!u.version && !u.requested && !busy;
+  el.hidden = !show;
+  const html = show ? `<div class="modal ask" role="dialog" aria-modal="true" aria-label="Nova versão disponível">
+    <h2>Nova versão disponível: ${esc(u.version)}</h2>
+    <p>Você está na ${esc(u.current)}. A atualização leva menos de um minuto e o programa reabre sozinho.</p>
+    <div class="actions"><button class="btn pri" data-upd="now">Atualizar agora</button><button class="btn ghost" data-upd="later">Depois</button></div></div>` : '';
+  if (el._last !== html) { el.innerHTML = html; el._last = html; }
+}
+$('#updask').addEventListener('click', async (e) => {
+  const v = e.target.closest('[data-upd]')?.dataset.upd;
+  if (!v) return;
+  $('#updask').hidden = true;
+  try { const msg = await call(v === 'now' ? 'updateNow' : 'updateLater'); if (msg) toast(msg); } catch (x) { toast(x.message); }
+});
 $('#upd').addEventListener('click', async (e) => {
   const b = e.currentTarget;
   if (b.disabled) return;
@@ -597,6 +618,7 @@ function csHead(cs, extra) {
 
 /** Campeão da coluna da build: o que você clicou na lista; senão o seu; senão a 1ª sugestão. */
 function csPreviewChamp(cs) {
+  if (cs.done) return cs.myChampionId; // confirmado: a coluna é sempre a do seu campeão
   if (S.csPrev && S.csPrev.mine !== cs.myChampionId) S.csPrev = null; // você trocou de campeão: volta para o seu
   return S.csPrev?.c ?? (cs.myChampionId || cs.suggestions[0]?.championId || 0);
 }
@@ -681,8 +703,36 @@ function synergyCard(cs) {
   const cells = [...lane.map((x) => cell(x, false)), ...others.map((x) => cell(x, true))].slice(0, 12).join('');
   const me = mine.length ? `<div class="small muted one" style="margin-top:4px">Seu ${esc(cname(cs.myChampionId))}: ${mine.map((x) => `com <b>${esc(cname(x.withChampionId))}</b> <span class="${x.lift >= 0 ? 'good' : 'bad'}">${pct(x.winRate)}</span>`).join(' · ')}</div>` : '';
   if (!cells && !me) return '';
+  // Campeão confirmado: só como você combina com cada aliado
+  if (cs.done) return mine.length ? `<div class="card">${sec(`${esc(cname(cs.myChampionId))} com o seu time`, '% de vitórias juntos')}<div class="strip">${mine.map((x) => `<div class="cell" title="${esc(tip(x))}">${champImg(x.withChampionId, 'c32')}<span class="${x.lift >= 0 ? 'good' : 'bad'}">${pct(x.winRate, 0)}</span></div>`).join('')}</div></div>` : '';
   return `<div class="card">${sec(lane.length ? `Dupla com <b>${esc(cname(partner))}</b>` : 'Combinam com o seu time', '% de vitórias juntos')}
     ${cells ? `<div class="strip">${cells}</div>` : ''}${me}</div>`;
+}
+
+/**
+ * Coluna do meio depois que o seu campeão é confirmado: o confronto (com cada rival possível, se ainda houver dúvida),
+ * o que comprar contra o time inimigo e as ameaças dele. As sugestões de campeão não servem mais.
+ */
+function csDone(cs) {
+  const me = cs.myChampionId;
+  const cands = (cs.opponentCandidates ?? []).filter((c, i) => i === 0 || c.chance >= 0.15).slice(0, 3);
+  const rate = (c) => (c.championId === cs.laneOpponent?.championId ? cs.myMatchup : null) ?? cs.myBuild?.counters?.find((m) => m.championId === c.championId && m.play >= 100);
+  const verdict = (m) => (!m ? ['Poucos jogos para comparar', 'muted'] : m.winRate >= 0.515 ? ['Você leva vantagem', 'good'] : m.winRate <= 0.485 ? ['Rival leva vantagem', 'bad'] : ['Confronto equilibrado', 'muted']);
+  const duel = cands.map((c, i) => {
+    const m = rate(c);
+    const [txt, cls] = verdict(m);
+    const sure = cs.opponentManual || c.chance >= 0.95;
+    return `<div class="duel ${i ? 'alt' : ''}" title="${m ? `${pct(m.winRate)} em ${num(m.play)} jogos` : ''}">${champImg(me, i ? 'c28' : 'c44')}<span class="faint">vs</span>${champImg(c.championId, i ? 'c28' : 'c44')}
+      <div class="grow" style="min-width:0"><div class="dn one">${esc(cname(c.championId))}${sure ? '' : ` <span class="warn">${pct(c.chance, 0)} de chance</span>`}</div><div class="ds one ${cls}">${txt}${m && !i ? ` <span class="faint">· ${num(m.play)} jogos</span>` : ''}</div></div>
+      ${m ? kpi(pct(m.winRate), i ? '' : 'suas vitórias', wrCls(m.winRate), i ? '' : 'l') : ''}</div>`;
+  }).join('');
+  const foes = cs.enemies.filter((e) => e.championId).map((e) => ({ ...e, itemGold: 0 }));
+  const items = (cs.situational ?? []).slice(0, VH() >= 700 ? 4 : 3);
+  const sit = items.map((s) => `<div class="sit">${itemImg(s.itemId, 'i32')}<div class="grow" style="min-width:0">
+      <div class="an"><span class="one">${esc(S.items[s.itemId]?.name ?? s.itemId)}</span></div><div class="rs one">${esc(s.reason)}</div></div></div>`).join('')
+    || `<div class="muted small">${foes.length ? 'Nenhuma ameaça específica: siga a build.' : 'O time inimigo ainda não apareceu.'}</div>`;
+  return `${duel ? `<div class="card">${sec('Seu confronto', cs.opponentManual || cands[0].chance >= 0.95 ? '' : 'não é ele? clique no certo lá em cima')}${duel}</div>` : ''}
+    <div class="card fill sitc">${sec('Contra o time deles', items.length ? 'itens que valem nesta partida' : '')}${sit}${foes.length && cs.threats ? threatsHtml({ enemies: foes, threats: cs.threats }, items.length <= 2 ? 'big' : 'small') : ''}</div>`;
 }
 
 /** Linhas de sugestão que cabem na coluna do meio (descontando o que divide a coluna com elas). */
@@ -704,7 +754,7 @@ function renderChampSelect(cs) {
   const hasMu = known && cs.suggestions.some((x) => x.matchupWinRate != null);
   const syn = synergyCard(cs);
   const banTurn = cs.myTurnToBan;
-  const showBans = !banTurn && !cs.final && !cs.myLocked;
+  const showBans = !banTurn && !cs.done;
   const n = sugCount(cs, (syn ? 114 : 0) + (banTurn ? 100 : 0));
   const sugs = cs.suggestions.slice(0, n).map((s, i) => sugRow(s, i, { preview, oppName: hasMu ? oppName : '' })).join('');
   const sure = chance >= 0.95;
@@ -721,8 +771,8 @@ function renderChampSelect(cs) {
     <div class="col">${teamsCard(cs, opp, 'classic')}</div>
     <div class="col">
       ${banTurn ? bansCard(cs, myPos, true) : ''}
-      <div class="card fill picks ${cs.myTurnToPick ? 'turn' : ''}">${sec(title, hint)}
-        <div class="sug-list">${sugs || '<div class="muted">Sem sugestões ainda.</div>'}</div></div>
+      ${cs.done ? csDone(cs) : `<div class="card fill picks ${cs.myTurnToPick ? 'turn' : ''}">${sec(title, hint)}
+        <div class="sug-list">${sugs || '<div class="muted">Sem sugestões ainda.</div>'}</div></div>`}
       ${syn}
     </div>
     <div class="col">${csBuild(cs, myPos, 'classic')}${showBans ? bansCard(cs, myPos, false) : ''}</div>
@@ -1070,7 +1120,7 @@ function sitCard(g, fill = true) {
  * Ameaças: os inimigos do mais rico para o mais pobre, com o tipo de dano, a função e se estão à frente ou atrás
  * do resto do time deles. Mostra só as linhas que cabem no cartão (as outras ficam em linhas de altura zero).
  */
-function threatsHtml(g) {
+function threatsHtml(g, before = '') {
   const list = [...g.enemies].filter((p) => p.championId).sort((a, b) => b.itemGold - a.itemGold);
   if (!list.length) return '';
   const avg = list.reduce((s, p) => s + p.itemGold, 0) / list.length;
@@ -1085,9 +1135,9 @@ function threatsHtml(g) {
       : lead <= 0.85 ? '<span class="tag" title="Menos ouro em itens que a média do time deles">atrás</span>' : '';
     return `<div class="thr click ${p.isDead ? 'dead' : ''}" data-act="champ" data-c="${p.championId}" data-p="${p.position ?? ''}">${champImg(p.championId, 'c24')}
       <div class="grow" style="min-width:0"><div class="an one">${esc(cname(p.championId))} <span class="faint">${esc([role, flags].filter(Boolean).join(' · '))}</span></div></div>
-      ${state}${dt}<span class="kd tnum">${p.kills}/${p.deaths}/${p.assists}</span></div>`;
+      ${state}${dt}${before ? '' : `<span class="kd tnum">${p.kills}/${p.deaths}/${p.assists}</span>`}</div>`;
   }).join('');
-  return `<div class="h3 thr-h">Ameaças <span class="faint">· do mais rico ao mais pobre</span></div><div class="thr-list">${rows}</div>`;
+  return `<div class="h3 thr-h">Ameaças${before ? '' : ' <span class="faint">· do mais rico ao mais pobre</span>'}</div><div class="thr-list ${before}">${rows}</div>`;
 }
 
 /** Ordem das habilidades da build (a próxima a subir marcada). Só entra quando sobra altura. */

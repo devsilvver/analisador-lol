@@ -262,6 +262,8 @@ public sealed class MainForm : Form
             case "clearCache": meta.ClearMetaCache(); engine.Wake(); return true;
             case "openExternal": OpenExternal(Str("url") ?? ""); return true;
             case "hide": HideToTray(); return true;
+            case "updateLater": updater.Later(); return null;
+            case "updateNow": return updater.Request();
             case "update": return await updater.CheckNowAsync();
             default: throw new InvalidOperationException("Método desconhecido: " + method);
         }
@@ -285,7 +287,7 @@ public sealed class MainForm : Form
         Post($$"""{"event":"update","data":{{JsonSerializer.Serialize(dto, Json.Opts)}}}""");
     }
 
-    /// <summary>Aviso do Windows (só fora de partida, uma vez por versão): um clique atualiza.</summary>
+    /// <summary>Aviso do Windows (só fora de partida), junto com a pergunta na tela do app: um clique atualiza.</summary>
     void AnnounceUpdate(string ver)
     {
         if (Program.Demo) { Log.Write($"(demo) aviso da bandeja: versão {ver} disponível."); return; } // não aparece na tela de quem está usando o PC

@@ -12,6 +12,8 @@ public sealed class ChampSelectInput
     public string? ManualPosition { get; init; }
     /// <summary>Inimigo que você marcou como oponente de rota (cellId), ou nulo para deduzir.</summary>
     public int? ManualOpponentCell { get; init; }
+    /// <summary>Estilo (magia ou dano físico) da página de runas que você escolheu para o campeão, se escolheu.</summary>
+    public Func<int, string?>? PickedStyle { get; init; }
     public Dictionary<string, RankInfo> RanksByPuuid { get; init; } = [];
 }
 
@@ -299,7 +301,17 @@ public sealed class Analyzer(MetaService meta, Func<AppSettings> settings)
         if (view.Allies.Any(a => a.ChampionId > 0)) view.AllyDamage = Situational.Damage(meta, Team(view.Allies));
         if (view.Enemies.Any(e => e.ChampionId > 0)) view.EnemyDamage = Situational.Damage(meta, Team(view.Enemies));
 
-        if (pos != null)
+        view.Done = view.MyChampionId > 0 && (view.MyLocked || view.Final);
+        if (view.Done)
+        {
+            // Campeão confirmado: não há mais o que sugerir; mostra o que ajuda na partida
+            var style = input.PickedStyle?.Invoke(view.MyChampionId) ?? myBuild?.Runes.FirstOrDefault()?.Style;
+            (view.Threats, view.Situational) = Situational.Analyze(meta, new PlayerView { ChampionId = view.MyChampionId, Position = pos },
+                Team(view.Enemies), myBuild == null ? null : BuildStyle.For(myBuild, style));
+            view.Synergy = [];
+            if (pos == null) view.Notice = "Escolha sua rota para ver a build.";
+        }
+        else if (pos != null)
         {
             // Força geral na mesma amostra dos confrontos (mundo): separa "é forte" de "é bom contra este oponente"
             var world = candBuilds.Count > 0 && s.Region != Global ? await meta.GetTierListAsync(Global, s.Tier) ?? tier : tier;

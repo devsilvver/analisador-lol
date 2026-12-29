@@ -82,7 +82,8 @@ public static class Demo
     """)!;
 
     /// <summary>"selva-selecao": você na selva contra Lee Sin; "selva-aberta-selecao": o caçador inimigo ainda não escolheu.</summary>
-    public static JsonNode JungleSession(bool open)
+    /// <summary>"selva-confirmada-selecao": Kayn confirmado, oponente só provável.</summary>
+    public static JsonNode JungleSession(bool open, bool locked = false)
     {
         var s = Session();
         var team = s["myTeam"]!.AsArray();
@@ -91,6 +92,15 @@ public static class Demo
         s["actions"]![1]![0]!["championId"] = 266;
         s["actions"]![2]![0]!["championId"] = 0;
         if (open) { s["theirTeam"]![1]!["championId"] = 0; s["actions"]![1]![3]!["completed"] = false; s["actions"]![1]![3]!["championId"] = 0; }
+        if (locked)
+        {
+            team[0]!["championId"] = 141; team[3]!["championId"] = 50; team[4]!["championId"] = 147;
+            s["actions"]![2]![0]!["championId"] = 141; s["actions"]![2]![0]!["completed"] = true; s["actions"]![2]![0]!["isInProgress"] = false;
+            int[] foes = [133, 102, 45, 122, 115];
+            for (int i = 0; i < 5; i++) s["theirTeam"]![i]!["championId"] = foes[i];
+            for (int i = 0; i < 4; i++) s["actions"]![1]![i + 2]!["championId"] = foes[i];
+            s["timer"]!["phase"] = "FINALIZATION";
+        }
         return s;
     }
 

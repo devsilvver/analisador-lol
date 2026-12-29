@@ -255,14 +255,14 @@ input[type=range] { accent-color: var(--accent); width: 120px; }
 .val.rcol { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; gap: 5px; }
 .ropts { display: flex; gap: 4px; width: 100%; }
 .ropt { flex: 0 1 86px; min-width: 0; display: flex; gap: 3px; align-items: center; justify-content: center; padding: 2px; border: 0; border-radius: 8px; background: var(--s2); color: var(--text2); font-size: 11.5px; font-weight: 600; opacity: .7; }
-.ropt i { font-style: normal; font-size: 9.5px; font-weight: 700; color: var(--text3); }
+.ropt i { font-style: normal; font-size: 9.5px; font-weight: 700; color: var(--faint); }
 .ropt:hover { opacity: 1; }
 .ropt.on { opacity: 1; box-shadow: inset 0 0 0 1px var(--accent); }
 .ropt.best { opacity: 1; background: color-mix(in srgb, var(--good) 20%, var(--s2)); }
 .ropt { position: relative; white-space: nowrap; }
 .ropt.best::after { content: '★'; position: absolute; top: -5px; right: -2px; color: var(--good); font-size: 12px; line-height: 1; }
 .build .why { flex: none; }
-.rbest { font-size: 11.5px; line-height: 1.25; color: var(--text2); } .rbest b { color: var(--good); font-weight: 600; } .rbest.none { color: var(--text3); }
+.rbest { font-size: 11.5px; line-height: 1.25; color: var(--text2); } .rbest b { color: var(--good); font-weight: 600; } .rbest.none { color: var(--faint); }
 .ri.r24 { width: 22px; height: 22px; } .ropt .ri.tree { width: 14px; height: 14px; }
 .prio { font-weight: 700; color: var(--accent2); font-size: 14px; letter-spacing: .04em; }
 .mus { display: flex; flex-wrap: wrap; column-gap: 5px; row-gap: 30px; max-height: 46px; overflow: hidden; }
@@ -583,3 +583,9 @@ input[type=range] { accent-color: var(--accent); width: 120px; }
 .teams.fit { container-type: normal; flex: none; }
 .teams.fit .tsec > .slot { flex: none; }
 .aug-side { overflow: hidden; }
+
+.duel { display: flex; gap: 9px; align-items: center; padding: 4px 0; } .duel.alt { padding: 3px 0; border-top: 1px solid var(--line); }
+.duel .dn { font-size: 14px; font-weight: 650; } .duel.alt .dn { font-size: 12.5px; } .duel .ds { font-size: 11.5px; margin-top: 1px; } .duel .warn { font-size: 11px; font-weight: 600; }
+.modal.ask { width: min(420px, 100%); padding: 20px 22px; } .modal.ask h2 { margin: 0 0 8px; font-size: 17px; } .modal.ask p { margin: 0 0 16px; color: var(--text2); line-height: 1.45; }
+#updask { z-index: 60; align-items: center; }
+.thr-list.big { grid-template-rows: none; grid-auto-rows: minmax(32px, 62px); } .thr-list.big .ci { width: 32px; height: 32px; }

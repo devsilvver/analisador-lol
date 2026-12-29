@@ -203,7 +203,7 @@ public sealed class Engine : IDisposable
             var dm = Demo.ModeOf(DemoMode);
             state.Mode = dm; state.ModeName = Mode.Name(dm);
             state.Client = new ClientInfo { Connected = true, Phase = "ChampSelect", Summoner = "Demonstração" };
-            state.ChampSelect = await analyzer.ChampSelectAsync(new ChampSelectInput { Session = DemoMode.StartsWith("selva") ? Demo.JungleSession(DemoMode.Contains("aberta")) : Demo.Session(dm), Mastery = Demo.Mastery, ManualPosition = manualPosition, ManualOpponentCell = manualOpponentCell, Mode = dm });
+            state.ChampSelect = await analyzer.ChampSelectAsync(new ChampSelectInput { Session = DemoMode.StartsWith("selva") ? Demo.JungleSession(DemoMode.Contains("aberta"), DemoMode.Contains("confirmada")) : Demo.Session(dm), Mastery = Demo.Mastery, ManualPosition = manualPosition, ManualOpponentCell = manualOpponentCell, Mode = dm, PickedStyle = PickedStyle });
             ApplyParties(state.ChampSelect.Allies, Demo.Parties(state.ChampSelect.Allies));
             lastSelect = state.ChampSelect;
             Publish(state);
@@ -267,6 +267,7 @@ public sealed class Engine : IDisposable
 
                 var view = await analyzer.ChampSelectAsync(new ChampSelectInput
                 {
+                    PickedStyle = PickedStyle,
                     Session = session, Owned = owned, Mastery = mastery, ManualPosition = manualPosition, ManualOpponentCell = manualOpponentCell, Mode = currentMode,
                     RanksByPuuid = ranks.Where(r => r.Value != null).ToDictionary(r => r.Key, r => r.Value!),
                 });
@@ -741,6 +742,7 @@ public sealed class Engine : IDisposable
         }
     }
 
+    string? PickedStyle(int championId) { lock (runePicks) return runePicks.GetValueOrDefault(championId)?.Style; }
     string RuneName(int id) => meta.Runes.TryGetValue(id, out var r) ? r.Name : "runas";
     string ChampName(int id) => meta.Champions.TryGetValue(id, out var c) ? c.Name : "Campeão";
     static string PosName(string pos) => ModeOfPos(pos) is { } m ? Mode.Name(m)

@@ -7,7 +7,7 @@ namespace AnalisadorLoL;
 
 /// <summary>
 /// Atualização automática da versão instalada.
-/// - Confere a última versão publicada no GitHub do projeto 1 min depois de abrir e a cada 6 h (uma consulta pequena,
+/// - Confere a última versão publicada no GitHub do projeto 1 min depois de abrir e a cada 2 h, e quando uma partida acaba (uma consulta pequena,
 ///   sem nada rodando entre uma e outra).
 /// - Só age no app instalado pelo instalador (tem o desinstalador ao lado). A cópia solta (pasta dist, versão pessoal)
 ///   nunca é trocada.
@@ -20,7 +20,8 @@ public sealed class Updater : IDisposable
     const string Repo = "devsilvver/analisador-lol";
     const string ApiUrl = "https://api.github.com/repos/" + Repo + "/releases/latest";
     const string DownloadPrefix = "https://github.com/" + Repo + "/releases/download/";
-    static readonly TimeSpan FirstCheck = TimeSpan.FromMinutes(1), Every = TimeSpan.FromHours(6), WaitSafe = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan FirstCheck = TimeSpan.FromMinutes(1), Every = TimeSpan.FromHours(2), WaitSafe = TimeSpan.FromSeconds(30),
+        AfterGame = TimeSpan.FromMinutes(30), AskAgain = TimeSpan.FromHours(6);
 
     // Cópia de testes: endereço da "API" e dos downloads trocáveis por variável (servidor local), nunca no app normal.
     static readonly string Api = Program.Demo && Environment.GetEnvironmentVariable("ANALISADOR_ATUALIZAR_API") is { Length: > 0 } a ? a : ApiUrl;
@@ -44,7 +45,10 @@ public sealed class Updater : IDisposable
 
     string? assetUrl, assetDigest;
     long assetSize;
-    bool announced, recheck;
+    bool recheck;
+    DateTime nextAsk = DateTime.MinValue;
+    /// <summary>A tela deve perguntar se atualiza agora (fica até você responder; "Depois" volta a perguntar em 6 h ou ao reabrir o app).</summary>
+    public bool Ask { get; private set; }
     /// <summary>A janela está na tela? Reabre do mesmo jeito: escondida na bandeja se estava escondida.</summary>
     public Func<bool>? WindowShown { get; set; }
     DateTime lastCheck = DateTime.MinValue;
@@ -67,7 +71,7 @@ public sealed class Updater : IDisposable
     {
         this.phase = phase;
         timer = new System.Threading.Timer(_ => _ = TickAsync(), null, Timeout.Infinite, Timeout.Infinite);
-        if (Enabled) { Log.Write($"Atualização automática ligada (versão {Current})."); Arm(FirstCheck); }
+        if (Enabled) { Log.Write($"Atualização automática ligada (versão {Current})."); Arm(Program.Demo && Api != ApiUrl ? TimeSpan.FromSeconds(3) : FirstCheck); }
     }
 
     void Arm(TimeSpan due) { try { timer.Change(due, Timeout.InfiniteTimeSpan); } catch (ObjectDisposedException) { } }
@@ -77,6 +81,7 @@ public sealed class Updater : IDisposable
     {
         var ph = phase();
         if (ph is "Matchmaking" or "ReadyCheck" or "ChampSelect" or "GameStart" or "InProgress" or "Reconnect") return false;
+        if (Program.Demo) return true; // a cópia de testes não olha o jogo aberto no PC
         try
         {
             var game = Process.GetProcessesByName("League of Legends");
@@ -88,7 +93,15 @@ public sealed class Updater : IDisposable
     }
 
     /// <summary>A fase do cliente mudou: se havia algo esperando, vê se já pode.</summary>
-    public void OnPhase() { if (Enabled && (Requested || (Available != null && !announced))) Arm(TimeSpan.FromSeconds(2)); }
+    public void OnPhase()
+    {
+        if (!Enabled) return;
+        if (phase() == "EndOfGame" && !Requested && DateTime.UtcNow - lastCheck >= AfterGame) recheck = true;
+        if (Requested || recheck || (Available != null && DateTime.UtcNow >= nextAsk)) Arm(TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>"Depois": some com a pergunta por enquanto (o botão da barra lateral continua).</summary>
+    public void Later() { Ask = false; nextAsk = DateTime.UtcNow + AskAgain; Changed?.Invoke(); }
 
     async Task TickAsync()
     {
@@ -97,13 +110,13 @@ public sealed class Updater : IDisposable
         try
         {
             if (lastCheck == DateTime.MinValue) CleanDownloads();
-            // Consulta o GitHub no máximo a cada 6 h; esperando a partida acabar, só olha a fase (sem rede).
+            // Consulta o GitHub no máximo a cada 2 h (ou no fim de uma partida); esperando a partida acabar, só olha a fase (sem rede).
             if (recheck || (!Requested && DateTime.UtcNow - lastCheck >= Every - TimeSpan.FromMinutes(1))) { recheck = false; lastCheck = DateTime.UtcNow; await CheckAsync(); }
             if (Available != null)
             {
                 if (!SafeNow()) next = WaitSafe; // espera a partida/fila acabar sem gastar nada além de olhar a fase
                 else if (Requested) { await InstallAsync(); next = Every; }
-                else if (!announced) { announced = true; Found?.Invoke(Available); }
+                else if (DateTime.UtcNow >= nextAsk) { nextAsk = DateTime.UtcNow + AskAgain; Ask = true; Changed?.Invoke(); Found?.Invoke(Available); }
             }
         }
         catch (Exception ex)
@@ -133,7 +146,7 @@ public sealed class Updater : IDisposable
         if (json["draft"]?.GetValue<bool>() == true || json["prerelease"]?.GetValue<bool>() == true) return;
         if (!Version.TryParse(tag.TrimStart('v', 'V'), out var latest) || !Version.TryParse(Current, out var mine) || latest <= mine)
         {
-            if (Available != null) { Available = null; Status = ""; Changed?.Invoke(); }
+            if (Available != null) { Available = null; Ask = false; Status = ""; Changed?.Invoke(); }
             return;
         }
         var ver = tag.TrimStart('v', 'V');
@@ -150,13 +163,13 @@ public sealed class Updater : IDisposable
             return;
         }
         lock (gate) { assetUrl = url; assetSize = size; assetDigest = digest[7..].ToLowerInvariant(); }
-        if (Available != ver) { Log.Write($"Versão nova disponível: {ver} (instalada: {Current})."); announced = false; }
+        if (Available != ver) { Log.Write($"Versão nova disponível: {ver} (instalada: {Current})."); nextAsk = DateTime.MinValue; }
         Available = ver;
         Status = Requested ? Status : "";
         Changed?.Invoke();
     }
 
-    /// <summary>Botão "Atualizar" da tela: procura na hora (sem esperar as 6 h) e, se houver versão nova, já atualiza.</summary>
+    /// <summary>Botão "Atualizar" da tela: procura na hora (sem esperar a próxima consulta) e, se houver versão nova, já atualiza.</summary>
     public async Task<string> CheckNowAsync()
     {
         if (!Enabled) return "Esta cópia não se atualiza sozinha.";
@@ -167,7 +180,7 @@ public sealed class Updater : IDisposable
         catch (Exception ex) { failed = true; limited = ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests }; Log.Write("Procurar atualização: " + ex.Message); }
         finally { Volatile.Write(ref busy, 0); }
         Arm(failed ? TimeSpan.FromHours(1) : Every); // o relógio pode ter tocado durante a consulta
-        if (Available != null) { announced = true; return Request(); }
+        if (Available != null) return Request();
         if (limited) return "O GitHub limitou as consultas desta internet por enquanto. Tente de novo daqui a até 1 hora.";
         return failed ? "Não deu para procurar atualização agora. Confira a internet e tente de novo." : $"Você já está na versão mais nova ({Current}).";
     }
@@ -178,6 +191,7 @@ public sealed class Updater : IDisposable
         if (!Enabled || Available == null) return "Nenhuma atualização disponível.";
         if (Status == "Falhou") recheck = true; // tentar de novo: confere de novo o que está publicado
         Requested = true;
+        Ask = false;
         if (!SafeNow())
         {
             Status = "Depois da partida";
@@ -261,7 +275,7 @@ public sealed class Updater : IDisposable
     void SetStatus(string s) { Status = s; Changed?.Invoke(); }
 
     /// <summary>Dados para a tela (botão na barra lateral).</summary>
-    public object? ToDto() => Enabled ? new { version = Available, status = Status, requested = Requested } : null;
+    public object? ToDto() => Enabled ? new { version = Available, status = Status, requested = Requested, ask = Ask, current = Current } : null;
 
     public void Dispose() => timer.Dispose();
 }
