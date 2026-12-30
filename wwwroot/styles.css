@@ -609,3 +609,8 @@ input[type=range] { accent-color: var(--accent); width: 120px; }
 .tcomps { display: flex; gap: 12px; } .tcomps span { display: flex; gap: 5px; align-items: center; font-size: 12px; }
 .ttraits { display: flex; flex-wrap: wrap; gap: 5px; } .ttraits span { display: flex; gap: 5px; align-items: center; padding: 3px 9px 3px 6px; border-radius: 7px; background: var(--s2); font-size: 12px; } .ttraits img { width: 16px; height: 16px; }
 .ttraits b { color: #c98f63; } .ttraits .tt-prata b { color: #c3d0e0; } .ttraits .tt-ouro b { color: var(--accent2); } .ttraits .tt-prisma b { color: #ff9fd6; }
+.tft-tabs { margin: 4px 0 2px; }
+.taugs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; } .taug { display: flex; gap: 8px; align-items: center; min-width: 0; cursor: help; } .taug img { width: 34px; height: 34px; flex: none; border-radius: 7px; background: var(--s3); }
+.taug .an { font-size: 12.5px; font-weight: 600; } .taug .rs { font-size: 11px; color: var(--muted); line-height: 1.25; }
+.h3.tg-silver { color: #c3d0e0; } .h3.tg-gold { color: var(--accent2); } .h3.tg-prism { color: #ff9fd6; }
+.taug .noimg { width: 34px; height: 34px; flex: none; border-radius: 7px; background: var(--s3); color: var(--faint); display: grid; place-items: center; }

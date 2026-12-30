@@ -1270,15 +1270,29 @@ function tftDetail(t, d) {
     return x && step && !x.unique ? { x, n, style: step[1] } : null;
   }).filter(Boolean).sort((a, b) => b.style - a.style || b.n - a.n);
   const item = (id) => { const i = t.items[id]; return i ? `<div class="ti" title="${esc(i.name)}${i.from.length ? ` = ${esc(i.from.map((c) => t.items[c]?.name ?? '').join(' + '))}` : ''}">${tftItem(t, id, 'i32')}<div>${i.from.map((c) => tftItem(t, c, 'i14')).join('')}</div></div>` : ''; };
+  const tab = S.deckTab === 'augs' ? 'augs' : 'team';
+  const tabs = `<div class="seg tft-tabs"><button class="${tab === 'team' ? 'on' : ''}" data-act="decktab" data-v="team">Time e itens</button><button class="${tab === 'augs' ? 'on' : ''}" data-act="decktab" data-v="augs">Aprimoramentos</button></div>`;
   return `<div class="card tft-det"><div class="scroll">
     <div class="bc-head"><div class="grow" style="min-width:0"><div class="dname big">${esc(d.name)}</div><div class="small muted">${num(d.games)} partidas · 1º lugar em ${pct(d.win, 0)}</div></div>
       ${kpi(place(d.avgPlace), 'posição média', placeCls(d.avgPlace), 'l')}${kpi(pct(d.top4, 0), 'top 4', '', 'l')}</div>
+    ${tabs}${tab === 'augs' ? tftAugs(t, d) : `
     ${comps.length ? `<div class="h3">Componentes que mais usa</div><div class="tcomps">${comps.map(([c, n]) => `<span>${tftItem(t, c, 'i24')}<b>${Math.floor(n)}×</b></span>`).join('')}</div>` : ''}
     <div class="h3">Itens</div>
     ${carry.map((u) => `<div class="tcarry">${tftUnit(t, u, 'lg')}<div class="grow" style="min-width:0"><div class="an one">${esc(t.champs[u.key]?.name ?? u.key)}</div>${u.core ? '<span class="tag good">principal</span>' : ''}</div><div class="titems">${u.items.map(item).join('')}</div></div>`).join('')}
     ${rest.length ? `<div class="h3">Completam o time</div><div class="dunits">${rest.map((u) => tftUnit(t, u, 'lg')).join('')}</div>` : ''}
-    ${traits.length ? `<div class="h3">Características</div><div class="ttraits">${traits.map(({ x, n, style }) => `<span class="tt-${STYLE[style] ?? 'bronze'}"><img src="${x.icon}" alt=""><b>${n}</b> ${esc(x.name)}</span>`).join('')}</div>` : ''}
+    ${traits.length ? `<div class="h3">Características</div><div class="ttraits">${traits.map(({ x, n, style }) => `<span class="tt-${STYLE[style] ?? 'bronze'}"><img src="${x.icon}" alt=""><b>${n}</b> ${esc(x.name)}</span>`).join('')}</div>` : ''}`}
   </div></div>`;
+}
+
+/** Aprimoramentos que combinam com a composição, por raridade (na partida os três oferecidos são da mesma). Sem taxa de vitória: a Riot não permite. */
+function tftAugs(t, d) {
+  const p = t.picks?.[d.id] ?? {};
+  const groups = [['silver', 'Prata'], ['gold', 'Ouro'], ['prism', 'Prismático']].map(([k, label]) => (p[k]?.length ? `<div class="h3 tg-${k}">${label}</div><div class="taugs">${p[k].map((x) => {
+    const a = t.augments[x.id];
+    return `<div class="taug" title="${esc(a.desc)}">${a.icon ? `<img src="${a.icon}" alt="" loading="lazy" decoding="async">` : '<span class="noimg">★</span>'}<div style="min-width:0"><div class="an one">${esc(a.name)}</div><div class="rs">${esc(x.why)}</div></div></div>`;
+  }).join('')}</div>` : '')).join('');
+  return groups ? `${groups}<div class="small muted" style="margin-top:10px">Escolhidos pelo que cada um faz, não por estatística. Passe o mouse para ler a descrição.</div>`
+    : '<div class="muted small" style="margin-top:10px">Não deu para carregar os aprimoramentos agora.</div>';
 }
 
 // ------------------------------------------------------------------ DETALHE DO CAMPEÃO (página e janela)
@@ -1448,6 +1462,7 @@ document.addEventListener('click', async (e) => {
     case 'openchamp': S.champSel = c; S.champPos = p || null; S.champMode = el.dataset.m || (p ? 'classic' : S.champMode); S.runeIdx = 0; go('champs'); break;
     case 'gotft': go('tft'); break;
     case 'deck': S.deck = v; renderPage(); break;
+    case 'decktab': S.deckTab = v; renderPage(); break;
     case 'tftretry': S.tft = null; renderPage(); break;
     case 'closechamp': S.champSel = null; S.champPos = null; S.focusSearch = true; renderPage(); break;
     case 'cpos': S.champPos = v; S.runeIdx = 0; renderPage(); break;
