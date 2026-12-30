@@ -215,6 +215,7 @@ public sealed class Engine : IDisposable
             var dm = Demo.ModeOf(DemoMode);
             state.Mode = dm; state.ModeName = Mode.Name(dm);
             state.Client = new ClientInfo { Connected = true, Phase = "InProgress", Summoner = "Demonstração", LiveGame = true };
+            if (dm == Mode.Tft) { Publish(state); return 3000; }
             state.Game = await analyzer.GameAsync(new GameInput { Data = DemoMode.StartsWith("selva") ? Demo.JungleGame() : Demo.Game(dm), Mode = dm, ManualOpponent = manualGameOpponent,
                 ArenaTeam = dm == Mode.Arena ? [new ArenaMate("demo", "Aliado1", 254)] : [] });
             foreach (var p in state.Game.Allies.Concat(state.Game.Enemies)) p.Party = Demo.GameParties.GetValueOrDefault(p.ChampionId);
@@ -287,11 +288,20 @@ public sealed class Engine : IDisposable
         }
         else if (phase is "InProgress" or "GameStart" or "Reconnect" || !connected)
         {
+            // TFT: a partida não informa tabuleiro nem loja, então não há o que ler; a tela mostra as composições.
+            var tft = connected && currentMode == Mode.Tft;
             // Janela minimizada durante a partida: não lê nada da partida (custo ~zero).
-            if (Visible)
+            if (tft) { lastGame = null; state.Mode = Mode.Tft; state.ModeName = Mode.Name(Mode.Tft); }
+            else if (Visible)
             {
                 var data = await live.GetAllAsync();
-                if (data != null)
+                if (data != null && Mode.FromGameMode(data["gameData"]?["gameMode"]?.GetValue<string>()) == Mode.Tft)
+                {
+                    tft = true;
+                    lastGame = null;
+                    state.Mode = Mode.Tft; state.ModeName = Mode.Name(Mode.Tft);
+                }
+                else if (data != null)
                 {
                     state.Client.LiveGame = true;
                     if (connected) QueueGameRanks(data);
@@ -338,7 +348,7 @@ public sealed class Engine : IDisposable
                 else if (!connected) lastGame = null;
             }
             state.Game = lastGame;
-            state.Client.LiveGame = lastGame != null;
+            state.Client.LiveGame = lastGame != null || tft;
             delay = !Visible ? 10000 : state.Game != null ? 3000 : 5000;
         }
         else
@@ -391,7 +401,7 @@ public sealed class Engine : IDisposable
         foreach (var q in rankTask.Result?["queues"] as JsonArray ?? [])
         {
             var type = q?["queueType"]?.GetValue<string>();
-            if (type is not ("RANKED_SOLO_5x5" or "RANKED_FLEX_SR")) continue;
+            if (type is not ("RANKED_SOLO_5x5" or "RANKED_FLEX_SR" or "RANKED_TFT")) continue;
             string S(string k) { var v = q![k]?.GetValue<string>() ?? ""; return v is "NA" or "NONE" ? "" : v; }
             p.Ranks.Add(new RankedQueue(type, S("tier"), S("division"), q!["leaguePoints"]?.GetValue<int>() ?? 0,
                 q["wins"]?.GetValue<int>() ?? 0, q["losses"]?.GetValue<int>() ?? 0, S("highestTier"), S("highestDivision")));

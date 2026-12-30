@@ -243,6 +243,7 @@ public sealed class MainForm : Form
             case "applySpells": return await engine.ApplySpells(Int("championId"), Engine.NormalizePos(Str("position")), Int("index"));
             case "benchSwap": return await engine.SwapBench(Int("championId"));
             case "matchDetail": return await engine.MatchDetailAsync(p?["gameId"]?.GetValue<long>() ?? 0, p?["demo"]);
+            case "tft": return await meta.GetTftAsync();
             case "modeList": return await meta.GetModeListAsync(Str("mode") ?? Mode.Aram, s.Region);
             case "setPosition": engine.SetManualPosition(Str("position")); return true;
             // Cópia de testes: testa o Ctrl+X sem teclado (esconde, espera e reabre)

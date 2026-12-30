@@ -18,7 +18,7 @@ public static class Demo
     public static readonly Dictionary<int, int> Mastery = new() { [86] = 120_000, [122] = 32_000, [54] = 45_000, [516] = 21_000 };
 
     /// <summary>"aram-selecao" → ARAM, "arena-partida" → Arena, "selecao" → Summoner's Rift.</summary>
-    public static string ModeOf(string demo) => demo.StartsWith("aram") ? Mode.Aram : demo.StartsWith("arena") ? Mode.Arena : Mode.Classic;
+    public static string ModeOf(string demo) => demo.StartsWith("aram") ? Mode.Aram : demo.StartsWith("arena") ? Mode.Arena : demo.StartsWith("tft") ? Mode.Tft : Mode.Classic;
 
     public static JsonNode Session(string mode) => mode switch
     {

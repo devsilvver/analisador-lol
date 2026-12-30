@@ -33,8 +33,8 @@ const PHASE_SHORT = { Desconectado: 'LoL fechado', None: 'No menu', Lobby: 'Sagu
   ChampSelect: 'Seleção', GameStart: 'Carregando', InProgress: 'Em jogo', Reconnect: 'Reconectar', WaitingForStats: 'Fim de jogo',
   PreEndOfGame: 'Fim de jogo', EndOfGame: 'Fim de jogo' };
 const MODES = ['classic', 'aram', 'mayhem', 'arena', 'urf', 'nexus'];
-const MODE_NAME = { classic: "Summoner's Rift", aram: 'ARAM', mayhem: 'ARAM com aprimoramentos', arena: 'Arena', urf: 'URF', nexus: 'Nexus Blitz', unsupported: 'Modo sem estatísticas' };
-const MODE_SHORT = { classic: 'Rift', aram: 'ARAM', mayhem: 'Mayhem', arena: 'Arena', urf: 'URF', nexus: 'Nexus' };
+const MODE_NAME = { classic: "Summoner's Rift", aram: 'ARAM', mayhem: 'ARAM com aprimoramentos', arena: 'Arena', urf: 'URF', nexus: 'Nexus Blitz', tft: 'Teamfight Tactics', unsupported: 'Modo sem estatísticas' };
+const MODE_SHORT = { classic: 'Rift', aram: 'ARAM', mayhem: 'Mayhem', arena: 'Arena', urf: 'URF', nexus: 'Nexus', tft: 'TFT' };
 const MODE_SLUG = { aram: 'aram', mayhem: 'aram-mayhem', arena: 'arena', urf: 'urf', nexus: 'nexus-blitz' };
 const RARITY = { 8: ['Prismático', 'prism'], 4: ['Ouro', 'gold'], 1: ['Prata', 'silver'] };
 const DRAKES = { Fire: ['Infernal', '#ff6a3d'], Water: ['Oceano', '#3fb6e8'], Earth: ['Montanha', '#b98a52'], Air: ['Nuvens', '#d8ecf6'],
@@ -296,7 +296,16 @@ document.getElementById('nav').addEventListener('click', (e) => {
   if (b) go(b.dataset.page);
 });
 /** Seleção ou partida começou: vai para "Ao vivo". Acabou: volta para "Perfil" (se estava em "Ao vivo"). */
+/** Partida de TFT em andamento (a tela dela é a aba TFT). */
+const inTft = () => S.state?.mode === 'tft' && !!S.state.client?.liveGame;
+
 function autoTab() {
+  const tft = inTft();
+  if (tft !== !!S.wasTft) {
+    S.wasTft = tft;
+    if (tft && S.page !== 'tft') go('tft');
+    else if (!tft && S.page === 'tft') go('profile');
+  }
   const live = !!(S.state?.champSelect || S.state?.game);
   if (live && !S.wasLive) { S.wasLive = true; if (S.page !== 'live') go('live'); }
   else if (!live && S.wasLive) { S.wasLive = false; S.csPrev = null; S.runePick = {}; if (S.page === 'live') go('profile'); }
@@ -366,8 +375,9 @@ $('#upd').addEventListener('click', async (e) => {
 
 function renderPage() {
   const main = $('#main');
-  const html = S.page === 'profile' ? renderProfilePage() : S.page === 'live' ? renderLive() : S.page === 'tier' ? renderTier() : S.page === 'champs' ? renderChamps() : renderSettings();
-  if (main._last !== html) { main.innerHTML = html; main._last = html; if (tipFor && !tipFor.isConnected) hideTip(); }
+  const roll = S.page === 'tft' ? $('#tftlist')?.scrollTop : 0; // redesenhar não pode voltar a lista para o topo
+  const html = S.page === 'profile' ? renderProfilePage() : S.page === 'live' ? renderLive() : S.page === 'tier' ? renderTier() : S.page === 'champs' ? renderChamps() : S.page === 'tft' ? renderTft() : renderSettings();
+  if (main._last !== html) { main.innerHTML = html; main._last = html; if (roll && $('#tftlist')) $('#tftlist').scrollTop = roll; if (tipFor && !tipFor.isConnected) hideTip(); }
   if (S.page === 'champs') { const q = $('#q'); if (q && document.activeElement !== q && S.focusSearch) { q.focus(); S.focusSearch = false; } }
 }
 // A quantidade de linhas das listas depende da altura da janela
@@ -379,6 +389,7 @@ function renderLive() {
   const st = S.state;
   if (!S.settings) return emptyState('Carregando…', '');
   if (!st) return emptyState('Procurando o cliente do LoL…', '');
+  if (inTft()) return emptyState('Partida de TFT em andamento', 'As composições estão na aba TFT.', '<button class="btn" data-act="gotft">Ver composições</button>');
   if (st.champSelect) return renderChampSelect(st.champSelect);
   if (st.game) return renderGame(st.game);
   const c = st.client;
@@ -400,7 +411,7 @@ function renderProfilePage() {
 const QUEUE_NAME = { 420: 'Solo/Duo', 440: 'Flex', 400: 'Normal', 430: 'Normal às cegas', 480: 'Escolha rápida',
   490: 'Escolha rápida', 450: 'ARAM', 2400: 'ARAM aprimorado', 1700: 'Arena', 1710: 'Arena', 1750: 'Arena 3x6', 900: 'URF', 1900: 'URF',
   1020: 'Todos por Um', 1300: 'Nexus Blitz', 0: 'Personalizada' };
-const GAMEMODE_NAME = { CLASSIC: 'Normal', ARAM: 'ARAM', KIWI: 'ARAM aprimorado', CHERRY: 'Arena', URF: 'URF', ARURF: 'URF', NEXUSBLITZ: 'Nexus Blitz', ONEFORALL: 'Todos por Um', PRACTICETOOL: 'Treino' };
+const GAMEMODE_NAME = { CLASSIC: 'Normal', ARAM: 'ARAM', KIWI: 'ARAM aprimorado', CHERRY: 'Arena', URF: 'URF', ARURF: 'URF', NEXUSBLITZ: 'Nexus Blitz', ONEFORALL: 'Todos por Um', TFT: 'TFT', PRACTICETOOL: 'Treino' };
 const queueName = (m) => QUEUE_NAME[m.queueId] ?? GAMEMODE_NAME[m.gameMode] ?? m.gameMode;
 const RANK_COLOR = { IRON: '#8d8079', BRONZE: '#b9785a', SILVER: '#a9b4c0', GOLD: '#e3b95f', PLATINUM: '#4fc3b2', EMERALD: '#36c46e',
   DIAMOND: '#6f9cf5', MASTER: '#c07cf0', GRANDMASTER: '#f0646f', CHALLENGER: '#f6d68f' };
@@ -417,7 +428,7 @@ const kdaRatio = (k, d, a) => (d ? dec((k + a) / d, 2) : 'Perfeito');
 const hasDivision = (t) => !RANK_ABBR[t];
 
 /** Elo principal (Solo/Duo) em destaque; Flex numa linha menor. */
-function rankBlock(solo, flex) {
+function rankBlock(solo, flex, tft) {
   const games = (r) => r.wins + r.losses;
   const hero = solo?.tier
     ? `<div class="rank-hero" style="--rc:${RANK_COLOR[solo.tier] ?? 'var(--accent)'}">
@@ -428,7 +439,7 @@ function rankBlock(solo, flex) {
     : `<div class="rank-hero"><div class="grow"><div class="lbl">Ranqueada Solo/Duo</div><div class="rk muted">Sem elo</div></div></div>`;
   const peak = solo?.highestTier ? `Pico ${RANK_PT[solo.highestTier] ?? solo.highestTier} ${hasDivision(solo.highestTier) ? esc(solo.highestDivision) : ''}` : '';
   const fl = flex?.tier ? `<span>Flex <b style="--rc:${RANK_COLOR[flex.tier]}">${RANK_PT[flex.tier] ?? flex.tier}${hasDivision(flex.tier) ? ' ' + esc(flex.division) : ''}</b> · ${flex.lp} PDL</span>` : '<span>Flex sem elo</span>';
-  return `<div class="card">${hero}<div class="rank-mini">${fl}<span>${peak}</span></div></div>`;
+  return `<div class="card">${hero}<div class="rank-mini">${fl}<span>${peak}</span></div>${tft?.tier ? `<div class="rank-mini"><span>TFT <b style="--rc:${RANK_COLOR[tft.tier]}">${RANK_PT[tft.tier] ?? tft.tier}${hasDivision(tft.tier) ? ' ' + esc(tft.division) : ''}</b> · ${tft.lp} PDL</span></div>` : ''}</div>`;
 }
 
 function renderProfile(p, c) {
@@ -480,7 +491,7 @@ function renderProfile(p, c) {
         <div class="pf-bar"><span class="row" style="gap:6px"><span class="dot ${c.connected ? 'on' : ''}"></span>${c.connected ? esc(PHASE_PT[c.phase] ?? c.phase) : `Dados de ${updated}`}</span>
           ${sw('autoAccept', 'Aceitar partidas', 'Aceita sozinho quando a fila encontrar uma partida')}</div>
       </div>
-      ${rankBlock(solo, flex)}
+      ${rankBlock(solo, flex, p.ranks.find((r) => r.queue === 'RANKED_TFT'))}
       <div class="card">${sec(`Últimas ${n} partidas`)}
         <div class="form3">${kpi(n ? pct(wins / n, 0) : '—', `${wins}V ${n - wins}D`, wrCls(n ? wins / n : 0), 'l')}${kpi(kdaRatio(k, d, a), 'KDA', '', 'l')}${kpi(`${avg(k)}/${avg(d)}/${avg(a)}`, 'média por jogo', '', '')}</div>
         <div class="tops">${top.map((x) => `<div class="top click" data-act="champ" data-c="${x.id}">${champImg(x.id, 'c28')}<div style="min-width:0"><div class="small one"><b>${esc(cname(x.id))}</b></div><div class="small muted">${x.n} jogo${x.n > 1 ? 's' : ''} · <span class="${wrCls(x.w / x.n)}">${pct(x.w / x.n, 0)}</span></div></div></div>`).join('')}</div>
@@ -1210,6 +1221,66 @@ function renderTier() {
       ${champImg(e.championId, 'c36')}<span class="${arena ? '' : wrCls(e.winRate)}">${arena ? (e.avgPlace ? dec(e.avgPlace) + 'º' : '—') : pct(e.winRate)}</span><span class="nm">${esc(cname(e.championId))}</span></div>`)}</div>`;
 }
 
+// ------------------------------------------------------------------ TFT
+/** Composições do momento: a lista à esquerda e, à direita, a escolhida com os itens e do que cada um é feito. */
+function renderTft() {
+  const t = S.tft;
+  const head = (sub) => `<div class="tl-head"><div class="ptitle"><h1>TFT</h1><span class="sub">${sub}</span></div></div>`;
+  if (!t || Date.now() - S.tftAt > 6 * 3600e3) {
+    if (!S.tftBusy) {
+      S.tftBusy = true;
+      call('tft').then((r) => { if (r || !S.tft) S.tft = r || { decks: [] }; }).catch((e) => { S.tft ??= { decks: [] }; toast(e.message); })
+        .finally(() => { S.tftBusy = false; S.tftAt = Date.now(); if (S.page === 'tft') renderPage(); });
+    }
+    if (!t) return `<div class="page">${head('')}${emptyState('Carregando as composições…', 'Na primeira vez leva alguns segundos.')}</div>`;
+  }
+  if (!t.decks.length) return `<div class="page">${head('')}${emptyState('Não deu para carregar as composições', 'Confira a internet e tente de novo.', '<button class="btn" data-act="tftretry">Tentar de novo</button>')}</div>`;
+  const sel = t.decks.find((d) => d.id === S.deck) ?? t.decks[0];
+  return `<div class="page">${head(`Composições do patch ${esc(t.patch)} · Platina ou acima · todas as regiões`)}
+    <div class="tft-grid"><div class="scroll tft-list" id="tftlist">${t.decks.map((d) => tftRow(t, d, d === sel)).join('')}</div>${tftDetail(t, sel)}</div></div>`;
+}
+
+const tftUnit = (t, u, cls = '') => {
+  const c = t.champs[u.key] ?? { name: u.key, cost: 1, icon: '' };
+  return `<span class="tu ${cls}" title="${esc(c.name)} · custa ${c.cost} de ouro · ${u.stars} estrela${u.stars > 1 ? 's' : ''}"><img class="cost${Math.min(c.cost, 5)}" src="${c.icon}" alt="" loading="lazy" decoding="async"><i class="${u.stars >= 3 ? 's3' : ''}">${'★'.repeat(u.stars)}</i></span>`;
+};
+const tftItem = (t, id, cls = '') => { const i = t.items[id]; return i ? `<img class="ii ${cls}" src="${i.icon}" alt="" title="${esc(i.name)}" loading="lazy" decoding="async">` : ''; };
+const tftCost = (t, u) => t.champs[u.key]?.cost ?? 1;
+const place = (v) => dec(v, 2) + 'º';
+const placeCls = (v) => (v <= 4.3 ? 'good' : v >= 4.7 ? 'bad' : '');
+
+function tftRow(t, d, on) {
+  const units = [...d.units].sort((a, b) => tftCost(t, a) - tftCost(t, b));
+  return `<div class="deck click ${on ? 'on' : ''} dt-${d.tier}" data-act="deck" data-v="${esc(d.id)}"><b class="dtier">${esc(d.tier)}</b>
+    <div class="grow" style="min-width:0"><div class="dname one">${esc(d.name)}</div><div class="dunits">${units.map((u) => tftUnit(t, u)).join('')}</div></div>
+    ${kpi(place(d.avgPlace), `top 4: ${pct(d.top4, 0)}`, placeCls(d.avgPlace))}</div>`;
+}
+
+function tftDetail(t, d) {
+  const carry = d.units.filter((u) => u.items.length).sort((a, b) => b.core - a.core);
+  const rest = d.units.filter((u) => !u.items.length).sort((a, b) => tftCost(t, a) - tftCost(t, b));
+  // Componentes que mais aparecem nos itens da composição: o que pegar primeiro
+  const need = {};
+  for (const u of carry) for (const i of u.items) for (const c of t.items[i]?.from ?? []) need[c] = (need[c] ?? 0) + (u.core ? 1.01 : 1);
+  const comps = Object.entries(need).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const STYLE = { 1: 'bronze', 3: 'prata', 4: 'unico', 5: 'ouro', 6: 'prisma' };
+  const traits = Object.entries(d.traits).map(([id, n]) => {
+    const x = t.traits[id];
+    const step = x?.steps.filter((s) => n >= s[0]).pop();
+    return x && step && !x.unique ? { x, n, style: step[1] } : null;
+  }).filter(Boolean).sort((a, b) => b.style - a.style || b.n - a.n);
+  const item = (id) => { const i = t.items[id]; return i ? `<div class="ti" title="${esc(i.name)}${i.from.length ? ` = ${esc(i.from.map((c) => t.items[c]?.name ?? '').join(' + '))}` : ''}">${tftItem(t, id, 'i32')}<div>${i.from.map((c) => tftItem(t, c, 'i14')).join('')}</div></div>` : ''; };
+  return `<div class="card tft-det"><div class="scroll">
+    <div class="bc-head"><div class="grow" style="min-width:0"><div class="dname big">${esc(d.name)}</div><div class="small muted">${num(d.games)} partidas · 1º lugar em ${pct(d.win, 0)}</div></div>
+      ${kpi(place(d.avgPlace), 'posição média', placeCls(d.avgPlace), 'l')}${kpi(pct(d.top4, 0), 'top 4', '', 'l')}</div>
+    ${comps.length ? `<div class="h3">Componentes que mais usa</div><div class="tcomps">${comps.map(([c, n]) => `<span>${tftItem(t, c, 'i24')}<b>${Math.floor(n)}×</b></span>`).join('')}</div>` : ''}
+    <div class="h3">Itens</div>
+    ${carry.map((u) => `<div class="tcarry">${tftUnit(t, u, 'lg')}<div class="grow" style="min-width:0"><div class="an one">${esc(t.champs[u.key]?.name ?? u.key)}</div>${u.core ? '<span class="tag good">principal</span>' : ''}</div><div class="titems">${u.items.map(item).join('')}</div></div>`).join('')}
+    ${rest.length ? `<div class="h3">Completam o time</div><div class="dunits">${rest.map((u) => tftUnit(t, u, 'lg')).join('')}</div>` : ''}
+    ${traits.length ? `<div class="h3">Características</div><div class="ttraits">${traits.map(({ x, n, style }) => `<span class="tt-${STYLE[style] ?? 'bronze'}"><img src="${x.icon}" alt=""><b>${n}</b> ${esc(x.name)}</span>`).join('')}</div>` : ''}
+  </div></div>`;
+}
+
 // ------------------------------------------------------------------ DETALHE DO CAMPEÃO (página e janela)
 function champDetail(champ, posWanted, posAct, onLoad, mode = 'classic', modeAct = '') {
   const mtabs = modeAct ? modeTabs(mode, modeAct) : '';
@@ -1375,9 +1446,12 @@ document.addEventListener('click', async (e) => {
     case 'github': e.preventDefault(); call('openExternal', { url: 'https://github.com/devsilvver' }); break;
     case 'tpos': S.tierPos = v; renderPage(); break;
     case 'openchamp': S.champSel = c; S.champPos = p || null; S.champMode = el.dataset.m || (p ? 'classic' : S.champMode); S.runeIdx = 0; go('champs'); break;
+    case 'gotft': go('tft'); break;
+    case 'deck': S.deck = v; renderPage(); break;
+    case 'tftretry': S.tft = null; renderPage(); break;
     case 'closechamp': S.champSel = null; S.champPos = null; S.focusSearch = true; renderPage(); break;
     case 'cpos': S.champPos = v; S.runeIdx = 0; renderPage(); break;
-    case 'clearcache': await call('clearCache'); S.tier = null; S.modeTier = {}; S.builds = {}; toast('Dados do meta serão baixados de novo.'); renderPage(); break;
+    case 'clearcache': await call('clearCache'); S.tier = null; S.tft = null; S.modeTier = {}; S.builds = {}; toast('Dados do meta serão baixados de novo.'); renderPage(); break;
   }
 });
 

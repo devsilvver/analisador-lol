@@ -259,7 +259,7 @@ public sealed partial class MetaService : IDisposable
     }
 
     /// <summary>Busca com cache (memória + disco) e sem requisições duplicadas em paralelo.</summary>
-    async Task<T?> Cached<T>(string key, string url, Func<JsonNode, T> parse) where T : class
+    async Task<T?> Cached<T>(string key, string url, Func<JsonNode, T> parse, Func<Task<string>>? fetch = null) where T : class
     {
         if (memo.TryGetValue(key, out var m) && DateTime.UtcNow - m.at < MetaTtl) return m.value as T;
 
@@ -273,7 +273,7 @@ public sealed partial class MetaService : IDisposable
             {
                 try
                 {
-                    txt = await web.GetStringAsync(url);
+                    txt = await (fetch != null ? fetch() : web.GetStringAsync(url));
                     Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                     await File.WriteAllTextAsync(file, txt);
                 }
